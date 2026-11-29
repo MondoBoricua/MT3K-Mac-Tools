@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage("menuMetricCPUEnabled") private var menuMetricCPUEnabled = false
     @AppStorage("menuMetricGPUEnabled") private var menuMetricGPUEnabled = false
     @AppStorage("menuMetricRAMEnabled") private var menuMetricRAMEnabled = false
+    @AppStorage("menuMetricNetworkEnabled") private var menuMetricNetworkEnabled = false
 
     var body: some View {
         Form {
@@ -36,6 +37,7 @@ struct SettingsView: View {
                 Toggle("Medidor de CPU", isOn: $menuMetricCPUEnabled)
                 Toggle("Medidor de GPU", isOn: $menuMetricGPUEnabled)
                 Toggle("Medidor de RAM", isOn: $menuMetricRAMEnabled)
+                Toggle("Medidor de red (subida y bajada)", isOn: $menuMetricNetworkEnabled)
                 Text("Cada medidor aparece como ícono compacto arriba en la barra de menús.")
                     .font(.caption)
                     .foregroundColor(Theme.textSecondary)

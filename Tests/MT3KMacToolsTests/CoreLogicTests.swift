@@ -824,3 +824,58 @@ struct FlowAudioExtractorTests {
         #expect(message.contains("Local"))
     }
 }
+
+@Suite("Red: contadores, velocidad y formato")
+struct NetworkCountersTests {
+    @Test("Sólo cuentan las interfaces físicas")
+    func countedInterfaces() {
+        #expect(NetworkCounters.isCounted(name: "en0", isLoopback: false))
+        #expect(NetworkCounters.isCounted(name: "en12", isLoopback: false))
+        #expect(!NetworkCounters.isCounted(name: "lo0", isLoopback: true))
+        #expect(!NetworkCounters.isCounted(name: "utun4", isLoopback: false))
+        #expect(!NetworkCounters.isCounted(name: "bridge0", isLoopback: false))
+        #expect(!NetworkCounters.isCounted(name: "en", isLoopback: false))
+        #expect(!NetworkCounters.isCounted(name: "en0", isLoopback: true))
+    }
+
+    @Test("La velocidad suma el delta de cada interfaz")
+    func rates() {
+        func counters(_ name: String, _ received: UInt64, _ sent: UInt64) -> NetworkInterfaceCounters {
+            NetworkInterfaceCounters(name: name, received: received, sent: sent)
+        }
+        let rate = NetworkCounters.rate(
+            previous: [counters("en0", 1000, 500), counters("en7", 0, 0)],
+            current: [counters("en0", 4000, 1000), counters("en7", 1000, 500), counters("en9", 99_999, 99_999)],
+            elapsed: 2)
+        #expect(rate == NetworkRate(downBytesPerSec: 2000, upBytesPerSec: 500))
+        #expect(NetworkCounters.rate(previous: [counters("en0", 0, 0)], current: [counters("en0", 9, 9)], elapsed: 0) == NetworkRate())
+    }
+
+    @Test("Un contador de 32 bits que da la vuelta sigue contando; un reinicio cuenta cero")
+    func counterWrap() {
+        let top = NetworkCounters.counterWrap
+        #expect(NetworkCounters.delta(previous: 100, current: 350) == 250)
+        #expect(NetworkCounters.delta(previous: top - 1000, current: 3000) == 4000)
+        #expect(NetworkCounters.delta(previous: 9000, current: 100) == 0)
+        #expect(NetworkCounters.delta(previous: top + 5000, current: 100) == 0)
+    }
+
+    @Test("Formato compacto y legible")
+    func formats() {
+        #expect(NetworkFormat.compact(0) == "0K")
+        #expect(NetworkFormat.compact(860 * 1024) == "860K")
+        #expect(NetworkFormat.compact(1.2 * 1024 * 1024) == "1.2M")
+        #expect(NetworkFormat.compact(250 * 1024 * 1024) == "250M")
+        #expect(NetworkFormat.compact(2.4 * 1024 * 1024 * 1024) == "2.4G")
+        #expect(NetworkFormat.bytes(512) == "512 B")
+        #expect(NetworkFormat.bytes(1536) == "1.50 KB")
+        #expect(NetworkFormat.rate(20 * 1024 * 1024) == "20.0 MB/s")
+    }
+
+    @Test("La lectura real devuelve interfaces físicas con contadores")
+    func liveRead() {
+        let interfaces = NetworkCounters.read()
+        #expect(interfaces.allSatisfy { NetworkCounters.isCounted(name: $0.name, isLoopback: false) })
+        #expect(!interfaces.isEmpty)
+    }
+}

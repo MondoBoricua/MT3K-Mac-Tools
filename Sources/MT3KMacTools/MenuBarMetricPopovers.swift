@@ -304,7 +304,7 @@ private struct GPUMetricPopover: View {
     }
 }
 
-private struct MetricPopoverFrame<Content: View>: View {
+struct MetricPopoverFrame<Content: View>: View {
     let title: String
     let symbol: String
     @ViewBuilder var content: Content
@@ -397,7 +397,7 @@ private struct MiniGauge: View {
     }
 }
 
-private struct SectionTitle: View {
+struct SectionTitle: View {
     let title: String
 
     init(_ title: String) {
@@ -413,7 +413,7 @@ private struct SectionTitle: View {
     }
 }
 
-private struct HistoryArea: View {
+struct HistoryArea: View {
     let values: [Double]
     let color: Color
     var height: CGFloat = 112
@@ -446,7 +446,7 @@ private struct HistoryArea: View {
     }
 }
 
-private struct MetricRowData: Identifiable {
+struct MetricRowData: Identifiable {
     let id = UUID()
     let label: String
     let value: String
@@ -461,7 +461,7 @@ private struct MetricRowData: Identifiable {
     }
 }
 
-private struct MetricRows: View {
+struct MetricRows: View {
     let rows: [MetricRowData]
 
     var body: some View {
