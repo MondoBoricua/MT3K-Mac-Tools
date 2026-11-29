@@ -948,3 +948,106 @@ struct BrewfileTests {
         #expect(parsed <= expected)
     }
 }
+
+@Suite("Desinstalador: restos de una app")
+struct AppLeftoversTests {
+    private func matches(_ item: String, id: String = "com.acme.Rocket", name: String = "Rocket",
+                         byName: Bool = false, others: Set<String> = []) -> Bool {
+        AppLeftovers.matches(itemName: item, bundleID: id, appName: name, matchesAppName: byName, otherBundleIDs: others)
+    }
+
+    @Test("Coincide por identificador, sus derivados y el contenedor de grupo")
+    func bundleIDMatches() {
+        #expect(matches("com.acme.Rocket"))
+        #expect(matches("com.acme.rocket.plist"))
+        #expect(matches("com.acme.Rocket.savedState"))
+        #expect(matches("com.acme.Rocket.helper"))
+        #expect(matches("ABCDE12345.com.acme.Rocket"))
+        #expect(!matches("com.acme.RocketPro"))
+        #expect(!matches("com.acme"))
+        #expect(!matches("Rocket"))
+    }
+
+    @Test("El nombre visible sólo cuenta donde las apps lo usan, y nunca si es muy corto")
+    func appNameMatches() {
+        #expect(matches("Rocket", byName: true))
+        #expect(matches("rocket", byName: true))
+        #expect(!matches("Rocket Backups", byName: true))
+        #expect(!matches("Go", id: "com.acme.go", name: "Go", byName: true))
+    }
+
+    @Test("Un identificador de dos partes sólo acepta coincidencias exactas")
+    func shortBundleID() {
+        #expect(!AppLeftovers.allowsFamilyMatch(bundleID: "com.google"))
+        #expect(AppLeftovers.allowsFamilyMatch(bundleID: "com.google.Chrome"))
+        #expect(matches("com.google.plist", id: "com.google"))
+        #expect(!matches("com.google.Chrome", id: "com.google"))
+    }
+
+    @Test("Lo que pertenece a otra app instalada no se toca")
+    func otherAppsAreSafe() {
+        let others: Set<String> = ["com.acme.Rocket.Studio"]
+        #expect(!matches("com.acme.Rocket.Studio", others: others))
+        #expect(!matches("com.acme.Rocket.Studio.plist", others: others))
+        #expect(matches("com.acme.Rocket.plist", others: others))
+    }
+
+    @Test("Las apps de Apple y la propia app quedan protegidas")
+    func protectedApps() {
+        #expect(AppLeftovers.isProtected(bundleID: "com.apple.Safari", ownBundleID: nil))
+        #expect(AppLeftovers.isProtected(bundleID: "com.mt3k.mac-tools", ownBundleID: "com.mt3k.mac-tools"))
+        #expect(AppLeftovers.isProtected(bundleID: "", ownBundleID: nil))
+        #expect(!AppLeftovers.isProtected(bundleID: "com.acme.Rocket", ownBundleID: "com.mt3k.mac-tools"))
+    }
+
+    @Test("Escanea una Library de prueba y sólo devuelve lo de la app")
+    func scanFakeLibrary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mt3k-lib-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = [
+            "Application Support/Rocket/data.bin", "Application Support/Other/data.bin",
+            "Caches/com.acme.Rocket/cache.db", "Preferences/com.acme.Rocket.plist",
+            "Preferences/com.other.App.plist", "Containers/com.acme.Rocket.Studio/x",
+            "Documents/Rocket/keep.txt"
+        ]
+        for file in files {
+            let url = root.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 7, count: 5000).write(to: url)
+        }
+        let app = InstalledApp(url: URL(fileURLWithPath: "/Applications/Rocket.app"), name: "Rocket",
+                               bundleID: "com.acme.Rocket", caskToken: nil)
+        let found = AppLeftovers.scan(app: app, libraryRoot: root, otherBundleIDs: ["com.acme.Rocket.Studio"])
+        #expect(Set(found.map { "\($0.location)/\($0.url.lastPathComponent)" }) == [
+            "Application Support/Rocket", "Caches/com.acme.Rocket", "Preferences/com.acme.Rocket.plist"
+        ])
+        #expect(found.allSatisfy { $0.bytes >= 4096 })
+    }
+
+    @Test("Borrar sigue aunque un elemento falle, y cuenta sólo lo movido")
+    func removeReportsFailures() {
+        struct Denied: Error {}
+        let items: [(url: URL, bytes: Int64)] = [
+            (URL(fileURLWithPath: "/tmp/a"), 100), (URL(fileURLWithPath: "/tmp/locked"), 900), (URL(fileURLWithPath: "/tmp/b"), 50)
+        ]
+        var trashed: [String] = []
+        let report = AppLeftovers.remove(items) { url in
+            if url.lastPathComponent == "locked" { throw Denied() }
+            trashed.append(url.lastPathComponent)
+        }
+        #expect(trashed == ["a", "b"])
+        #expect(report.removed == 2)
+        #expect(report.bytes == 150)
+        #expect(report.failures.count == 1)
+    }
+
+    @Test("Lee qué app pertenece a cada cask del Caskroom")
+    func caskTokens() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mt3k-cask-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for path in ["rocket/1.2/Rocket.app", "cli-only/3.0/bin", "bad name/1/Evil.app"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        #expect(AppLeftovers.caskTokens(caskroom: root) == ["Rocket.app": "rocket"])
+    }
+}

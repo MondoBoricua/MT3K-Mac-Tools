@@ -8,6 +8,7 @@
 - **Flow: searchable history.** Search past dictations, copy any of them, show more than the last eight and export everything as Markdown. The menu bar gets "Copiar último dictado".
 - **Network meter.** A new menu bar meter shows upload and download speed, with a popover for peaks, session totals, a download history and the local IP. Enable it in Settings; it only samples while it is visible.
 - **Import a Brewfile.** "Importar Brewfile…" in the Apps pane reads a Brewfile, shows what is already installed and lets you pick which formulae and casks to install through the normal queue. Taps, Mac App Store apps and VS Code extensions are listed but left to `brew bundle`.
+- **Uninstaller.** A new "Desinstalar" pane lists third-party apps, finds what each one leaves in `~/Library` (caches, preferences, containers, logs) with sizes, and moves the app and the checked leftovers to the Trash after a confirmation. Homebrew-managed apps are removed with `brew uninstall --cask`. Apple apps and running apps are never touched.
 - **Flow: editable dictionary.** Add replacements by hand (names, brands, acronyms) and remove the ones you no longer want. Case-only fixes such as "github" → "GitHub" now apply.
 
 ### Fixes
