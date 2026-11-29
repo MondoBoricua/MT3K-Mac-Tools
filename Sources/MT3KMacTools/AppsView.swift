@@ -14,6 +14,7 @@ struct AppsView: View {
     @State private var visibilityFilter: VisibilityFilter = .all
     @State private var selectedIDs = Set<String>()
     @State private var confirmSecurityQueue = false
+    @State private var brewfileToImport: BrewfileSelection?
     @AppStorage("showAdvancedTools") private var showAdvancedTools = true
     @AppStorage("confirmSecurityTools") private var confirmSecurityTools = true
 
@@ -102,6 +103,12 @@ struct AppsView: View {
         }
         .onChange(of: query) {
             homebrewSearch.search(query, brewPath: brew.brewPath, excluding: Self.catalogPackages)
+        }
+        .sheet(item: $brewfileToImport) { selection in
+            BrewfileImportSheet(fileURL: selection.url)
+                .environmentObject(brew)
+                .environmentObject(log)
+                .environmentObject(installer)
         }
         .alert("Instalar security toolkit", isPresented: $confirmSecurityQueue) {
             Button("Instalar") {
@@ -388,16 +395,28 @@ struct AppsView: View {
     private var queueActions: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
+                importBrewfileButton
                 selectVisibleButton
                 removeVisibleButton
                 installSelectionButton
             }
             VStack(alignment: .leading, spacing: 8) {
+                importBrewfileButton
                 selectVisibleButton
                 removeVisibleButton
                 installSelectionButton
             }
         }
+    }
+
+    private var importBrewfileButton: some View {
+        Button {
+            brewfileToImport = BrewfileSelection.choose()
+        } label: {
+            Label("Importar Brewfile…", systemImage: "shippingbox.and.arrow.backward")
+        }
+        .disabled(!brew.brewInstalled || installer.isRunningQueue)
+        .help("Elige qué paquetes de un Brewfile instalar")
     }
 
     private var selectVisibleButton: some View {
@@ -646,5 +665,26 @@ struct AppsView: View {
         } catch {
             log.append("Error: \(error.localizedDescription)", level: .error)
         }
+    }
+}
+
+/// Brewfile elegido para importar (envoltorio identificable para `.sheet(item:)`).
+struct BrewfileSelection: Identifiable {
+    let url: URL
+    var id: String { url.path }
+
+    /// Abre el selector apuntando a `~/Brewfile` si existe.
+    @MainActor
+    static func choose() -> BrewfileSelection? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowsOtherFileTypes = true
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        panel.nameFieldStringValue = "Brewfile"
+        panel.prompt = "Importar"
+        panel.message = "Elige un Brewfile"
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return BrewfileSelection(url: url)
     }
 }

@@ -879,3 +879,72 @@ struct NetworkCountersTests {
         #expect(!interfaces.isEmpty)
     }
 }
+
+@Suite("Importar Brewfile")
+struct BrewfileTests {
+    private let sample = """
+    tap "sst/tap"
+    # Resource monitor
+    brew "btop"
+    brew "php", link: false
+    # Terminal emulator
+    cask "ghostty"
+    cask 'sst/tap/opencode'
+    mas "Xcode", id: 497799835
+    vscode "ms-python.python"
+    brew "btop"
+    brew
+    cask "roto
+    nonsense "x"
+    """
+
+    @Test("Lee tipo, nombre y el comentario anterior; ignora duplicados y líneas rotas")
+    func parse() {
+        let entries = Brewfile.parse(sample)
+        #expect(entries.map(\.id) == [
+            "tap:sst/tap", "brew:btop", "brew:php", "cask:ghostty", "cask:sst/tap/opencode", "mas:Xcode", "vscode:ms-python.python"
+        ])
+        #expect(entries[1].detail == "Resource monitor")
+        #expect(entries[2].detail.isEmpty)
+        #expect(entries[3].detail == "Terminal emulator")
+        #expect(entries[3].catalogID == "brew-cask:ghostty")
+        #expect(entries[1].catalogID == "brew-formula:btop")
+        #expect(entries[0].catalogID == nil)
+    }
+
+    @Test("Clasifica: instalable, instalado o fuera de alcance")
+    func plan() {
+        let rows = Brewfile.plan(Brewfile.parse(sample), installed: ["btop", "opencode"],
+                                 knownCasks: ["ghostty"], knownFormulae: ["btop"])
+        let states = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.state) })
+        #expect(states["brew:btop"] == .installed)
+        #expect(states["cask:ghostty"] == .installable)
+        #expect(states["brew:php"] == .unsupported("ya no existe en Homebrew"))
+        #expect(states["cask:sst/tap/opencode"] == .installed)
+        #expect(states["mas:Xcode"] != .installable)
+        #expect(states["tap:sst/tap"] != .installable)
+        #expect(Brewfile.summary(rows) == "1 por instalar · 2 ya instalados · 4 fuera de alcance")
+    }
+
+    @Test("Sin índice local se confía en la forma del nombre, y un nombre hostil nunca es instalable")
+    func planWithoutIndex() {
+        let entries = Brewfile.parse("brew \"php\"\ncask \"x; rm -rf ~\"\ncask \"otro/tap/cosa\"")
+        let rows = Brewfile.plan(entries, installed: [], knownCasks: [], knownFormulae: [])
+        #expect(rows.map(\.state) == [
+            .installable, .unsupported("nombre no válido"),
+            .unsupported("de un tap de terceros: usa Restaurar Brewfile en Dev")
+        ])
+    }
+
+    @Test("El Brewfile real del equipo, si existe, se lee sin perder entradas brew ni cask")
+    func realFile() throws {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Brewfile")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let expected = text.split(whereSeparator: \.isNewline)
+            .filter { $0.hasPrefix("brew \"") || $0.hasPrefix("cask \"") }.count
+        let parsed = Brewfile.parse(text).filter { $0.kind == .brew || $0.kind == .cask }.count
+        #expect(parsed == Set(text.split(whereSeparator: \.isNewline)
+            .filter { $0.hasPrefix("brew \"") || $0.hasPrefix("cask \"") }).count)
+        #expect(parsed <= expected)
+    }
+}

@@ -54,7 +54,16 @@ final class HomebrewSearch: ObservableObject {
 
     private func loadNamesIfNeeded() async {
         guard !namesLoaded else { return }
-        let loaded = await Task.detached(priority: .utility) { () -> ([String], [String]) in
+        let loaded = await Self.indexNames()
+        caskNames = loaded.0
+        formulaNames = loaded.1
+        // Si el índice aún no existe (brew recién instalado) se reintenta en la próxima búsqueda.
+        namesLoaded = !(loaded.0.isEmpty && loaded.1.isEmpty)
+    }
+
+    /// Nombres del índice local de Homebrew (los mantiene el propio brew en su caché).
+    nonisolated static func indexNames() async -> ([String], [String]) {
+        await Task.detached(priority: .utility) { () -> ([String], [String]) in
             let api = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Caches/Homebrew/api")
             func lines(_ file: String) -> [String] {
@@ -63,10 +72,19 @@ final class HomebrewSearch: ObservableObject {
             }
             return (lines("cask_names.txt"), lines("formula_names.txt"))
         }.value
-        caskNames = loaded.0
-        formulaNames = loaded.1
-        // Si el índice aún no existe (brew recién instalado) se reintenta en la próxima búsqueda.
-        namesLoaded = !(loaded.0.isEmpty && loaded.1.isEmpty)
+    }
+
+    /// Filas instalables para nombres que ya se sabe que existen en el índice. Lo que Homebrew
+    /// marca como deshabilitado o deprecado no vuelve.
+    static func resolve(brewPath: String, casks: [String], formulae: [String]) async -> [CatalogItem] {
+        var found: [CatalogItem] = []
+        if !casks.isEmpty {
+            found += items(fromInfoJSON: await info(brewPath: brewPath, flag: "--cask", names: casks))
+        }
+        if !formulae.isEmpty {
+            found += items(fromInfoJSON: await info(brewPath: brewPath, flag: "--formula", names: formulae))
+        }
+        return found
     }
 
     private static func info(brewPath: String, flag: String, names: [String]) async -> Data {
