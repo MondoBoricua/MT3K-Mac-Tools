@@ -7,7 +7,7 @@ struct ContentView: View {
     @State private var selection: Pane = .browsers
 
     enum Pane: String, Hashable, CaseIterable, Identifiable {
-        case browsers, apps, system, battery, flow, dev
+        case browsers, apps, system, battery, flow, uninstaller, dev
         var id: String { rawValue }
 
         var title: String {
@@ -17,6 +17,7 @@ struct ContentView: View {
             case .system: return "Sistema"
             case .battery: return "Battery"
             case .flow: return "Flow"
+            case .uninstaller: return "Desinstalar"
             case .dev: return "Dev"
             }
         }
@@ -28,13 +29,14 @@ struct ContentView: View {
             case .system: return "gearshape.2.fill"
             case .battery: return "battery.75percent"
             case .flow: return "mic.fill"
+            case .uninstaller: return "trash.fill"
             case .dev: return "hammer.fill"
             }
         }
     }
 
     private let corePanes: [Pane] = [.browsers, .apps, .system]
-    private let utilityPanes: [Pane] = [.battery, .flow]
+    private let utilityPanes: [Pane] = [.battery, .flow, .uninstaller]
     private let devPanes: [Pane] = [.dev]
 
     var body: some View {
@@ -65,6 +67,7 @@ struct ContentView: View {
                 case .system: SystemView()
                 case .battery: BatteryGuardView()
                 case .flow: FlowView()
+                case .uninstaller: UninstallerView()
                 case .dev: DevView()
                 }
             }
