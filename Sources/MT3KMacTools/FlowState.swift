@@ -59,6 +59,7 @@ final class FlowState: ObservableObject {
     /// Potencia media máxima (dBFS) vista durante la grabación en curso.
     private var recordingPeakDB: Float = FlowState.noSignalDB
     private var fileTranscriptionTask: Task<Void, Never>?
+    private var fileTranscriptionRun = 0
     private static let noSignalDB: Float = -160
     private var bootstrapped = false
 
@@ -192,8 +193,11 @@ final class FlowState: ObservableObject {
         guard !fileTranscriptionBusy else { return }
         fileTranscriptionBusy = true
         fileTranscriptionStatus = "Extrayendo audio de \(url.lastPathComponent)…"
+        fileTranscriptionRun += 1
+        let run = fileTranscriptionRun
         fileTranscriptionTask = Task {
-            defer { fileTranscriptionBusy = false }
+            // Un archivo cancelado no debe apagar el indicador del siguiente.
+            defer { if run == fileTranscriptionRun { fileTranscriptionBusy = false } }
             do {
                 let clip = try await FlowAudioExtractor.extract(from: url)
                 defer { try? FileManager.default.removeItem(at: clip.url) }
@@ -224,6 +228,7 @@ final class FlowState: ObservableObject {
     func cancelFileTranscription() {
         fileTranscriptionTask?.cancel()
         fileTranscriptionTask = nil
+        fileTranscriptionRun += 1
         fileTranscriptionBusy = false
         fileTranscriptionStatus = "Transcripción de archivo cancelada."
     }
