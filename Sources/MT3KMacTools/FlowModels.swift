@@ -19,7 +19,26 @@ enum FlowProvider: String, CaseIterable, Identifiable {
     // gpt-4o-transcribe y whisper-1 se retiran del API el 2027-02-26; gpt-transcribe es el reemplazo.
     static let openAIDefaultModel = "gpt-transcribe"
     // El endpoint /v1/audio/translations de OpenAI sólo acepta whisper-1 (spec oficial).
+    // OpenAI apaga ese endpoint junto con whisper-1 el 2027-02-26; su reemplazo es una sesión
+    // en tiempo real (/v1/realtime/translations), no una subida de archivo. Groq y Local
+    // siguen traduciendo archivos, así que tras el corte se redirige al usuario a ellos.
     static let openAITranslationModel = "whisper-1"
+    static let openAITranslationNote =
+        "OpenAI retira su traducción por archivo el 26 de febrero de 2027. Para \"Translate\" usa Groq o Local."
+
+    /// Mensaje claro cuando OpenAI rechaza una traducción porque ya retiró el endpoint o el
+    /// modelo. `nil` si el fallo es otro (clave inválida, cuota, red) y debe mostrarse tal cual.
+    static func retiredTranslationMessage(
+        provider: FlowProvider, translating: Bool, statusCode: Int, body: String
+    ) -> String? {
+        guard provider == .openAI, translating else { return nil }
+        let text = body.lowercased()
+        let mentionsRetirement = ["deprecat", "model_not_found", "does not exist", "no longer"]
+            .contains { text.contains($0) }
+        let endpointGone = statusCode == 404 || statusCode == 410
+        guard endpointGone || (statusCode == 400 && mentionsRetirement) else { return nil }
+        return "OpenAI ya no ofrece traducción por archivo. Cambia el provider a Groq o Local para usar \"Translate\"."
+    }
 
     /// Modelo que va en la petición cloud. Traducir con OpenAI usa otro endpoint que no
     /// acepta los modelos de transcripción, así que ahí se fuerza el de traducción.

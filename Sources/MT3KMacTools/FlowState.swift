@@ -427,7 +427,10 @@ final class FlowState: ObservableObject {
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)"
-            throw NSError(domain: "MT3KFlow", code: statusCode, userInfo: [NSLocalizedDescriptionKey: body])
+            let message = FlowProvider.retiredTranslationMessage(
+                provider: activeProvider, translating: activeLanguage == .translateEnglish,
+                statusCode: statusCode, body: body) ?? body
+            throw NSError(domain: "MT3KFlow", code: statusCode, userInfo: [NSLocalizedDescriptionKey: message])
         }
         let decoded = try JSONDecoder().decode(FlowTranscriptionResponse.self, from: data)
         let text = decoded.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -572,7 +575,8 @@ final class FlowState: ObservableObject {
             localModelStatus = "Cloud Groq no necesita modelo local."
         case .openAI:
             status = "Provider OpenAI seleccionado."
-            providerStatus = "OpenAI usa audio/transcriptions en cloud. No descarga modelo local."
+            providerStatus = "OpenAI usa audio/transcriptions en cloud. No descarga modelo local. "
+                + FlowProvider.openAITranslationNote
             localModelStatus = "Cloud OpenAI no necesita modelo local."
         }
     }
