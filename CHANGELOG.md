@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- Flow: OpenAI retires its file translation endpoint on 2027-02-26. The provider panel says so, and once it is gone "Translate" with OpenAI shows a clear message pointing to Groq or Local instead of a raw API error.
+
+### Maintenance
+- Battery helper: SMCKit updated to its latest upstream commit (cache locking and encoding fixes). swift-argument-parser 1.8.2.
+
 ## 1.2 — 2026-11-15
 
 ### New

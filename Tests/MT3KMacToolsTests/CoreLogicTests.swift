@@ -533,6 +533,25 @@ struct FlowRequestModelTests {
         #expect(FlowProvider.requestModel(provider: .openAI, translating: true, configured: "gpt-transcribe") == "whisper-1")
         #expect(FlowProvider.requestModel(provider: .groq, translating: true, configured: "whisper-large-v3") == "whisper-large-v3")
     }
+
+    @Test("Traducción retirada por OpenAI: mensaje claro sólo para ese caso")
+    func retiredTranslation() {
+        func message(_ provider: FlowProvider, _ translating: Bool, _ code: Int, _ body: String) -> String? {
+            FlowProvider.retiredTranslationMessage(
+                provider: provider, translating: translating, statusCode: code, body: body)
+        }
+        #expect(message(.openAI, true, 404, "")?.contains("Groq") == true)
+        #expect(message(.openAI, true, 410, "gone") != nil)
+        #expect(message(.openAI, true, 400, #"{"error":{"code":"model_not_found"}}"#) != nil)
+        #expect(message(.openAI, true, 400, "The model `whisper-1` has been deprecated") != nil)
+        // Otros fallos se muestran tal cual: clave inválida, cuota, audio malo.
+        #expect(message(.openAI, true, 401, "Incorrect API key") == nil)
+        #expect(message(.openAI, true, 429, "quota") == nil)
+        #expect(message(.openAI, true, 400, "Invalid file format") == nil)
+        // Transcribir con OpenAI o traducir con Groq no se toca.
+        #expect(message(.openAI, false, 404, "") == nil)
+        #expect(message(.groq, true, 404, "") == nil)
+    }
 }
 
 @Suite("Aviso de versión nueva")
