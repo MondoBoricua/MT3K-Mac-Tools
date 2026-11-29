@@ -7,6 +7,7 @@
 - **Flow: usage stats.** Words today, words in history, speaking speed and time saved compared with typing.
 - **Flow: searchable history.** Search past dictations, copy any of them, show more than the last eight and export everything as Markdown. The menu bar gets "Copiar último dictado".
 - **Network meter.** A new menu bar meter shows upload and download speed, with a popover for peaks, session totals, a download history and the local IP. Enable it in Settings; it only samples while it is visible.
+- **Import a Brewfile.** "Importar Brewfile…" in the Apps pane reads a Brewfile, shows what is already installed and lets you pick which formulae and casks to install through the normal queue. Taps, Mac App Store apps and VS Code extensions are listed but left to `brew bundle`.
 - **Flow: editable dictionary.** Add replacements by hand (names, brands, acronyms) and remove the ones you no longer want. Case-only fixes such as "github" → "GitHub" now apply.
 
 ### Fixes
