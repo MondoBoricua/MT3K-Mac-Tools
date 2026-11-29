@@ -4,7 +4,8 @@ struct ContentView: View {
     @EnvironmentObject var log: LogStore
     @EnvironmentObject var brew: BrewState
     @StateObject private var updates = UpdateChecker()
-    @State private var selection: Pane = .browsers
+    /// Se recuerda entre lanzamientos: la app vuelve al panel donde la dejaste.
+    @AppStorage("selectedPane") private var selection: Pane = .browsers
 
     enum Pane: String, Hashable, CaseIterable, Identifiable {
         case browsers, apps, system, battery, flow, uninstaller, dev
