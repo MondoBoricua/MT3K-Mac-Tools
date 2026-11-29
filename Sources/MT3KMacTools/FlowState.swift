@@ -32,6 +32,8 @@ final class FlowState: ObservableObject {
     @Published var cleanupModel = FlowTextCleaner.defaultModel
     @Published var localModelLoading = false
     @Published var localModelReady = false
+    @Published var fileTranscriptionBusy = false
+    @Published var fileTranscriptionStatus = "Suelta aquí un audio o video, o elige un archivo."
 
     // WhisperKit CoreML model variant for local transcription (resolved within argmaxinc/whisperkit-coreml).
     // Note the underscore: the repo folders are openai_whisper-large-v3_turbo (hyphen form 404s).
@@ -54,6 +56,10 @@ final class FlowState: ObservableObject {
     private var hotkeyPressAt: Date?
     private var ignoreHotkeyRelease = false
     private var pasteTargetPID: pid_t?
+    /// Potencia media máxima (dBFS) vista durante la grabación en curso.
+    private var recordingPeakDB: Float = FlowState.noSignalDB
+    private var fileTranscriptionTask: Task<Void, Never>?
+    private static let noSignalDB: Float = -160
     private var bootstrapped = false
 
     var permissionsReady: Bool {
@@ -121,32 +127,150 @@ final class FlowState: ObservableObject {
         }
     }
 
-    private func transcribeLocalRecording(audioPath: String, duration: Double, targetPID: pid_t?) async {
-        if !localModelReady {
+    /// Transcribe con el provider activo. No toca history ni portapapeles.
+    private func transcribe(audioPath: String) async throws -> String {
+        guard activeProvider == .local else {
+            return try await cloudTranscription(audioPath: audioPath)
+        }
+        let text = try await localTranscriber.transcribe(
+            audioPath: audioPath,
+            model: localModelVariant,
+            language: whisperLanguageCode,
+            translate: activeLanguage == .translateEnglish
+        )
+        localModelReady = true
+        return text
+    }
+
+    private func transcribeRecording(audioPath: String, duration: Double, targetPID: pid_t?, peakDB: Float) async {
+        let isLocal = activeProvider == .local
+        if isLocal, !localModelReady {
             status = "Cargando modelo local \(localModelVariant)… La primera vez compila para el Neural Engine y puede tardar varios minutos (no está congelado)."
             cursorHUD.update(level: 0, mode: .processing)
         }
         do {
-            let text = try await localTranscriber.transcribe(
-                audioPath: audioPath,
-                model: localModelVariant,
-                language: whisperLanguageCode,
-                translate: activeLanguage == .translateEnglish
-            )
-            localModelReady = true
+            let text = try await transcribe(audioPath: audioPath)
+            // Superseded by a newer dictation: stay silent, don't paste or log.
             guard !Task.isCancelled else { return }
+            if FlowSpeechGuard.isHallucination(text, peakDB: peakDB) {
+                discardRecording(audioPath: audioPath, reason: "Sólo había ruido de fondo: no pegué nada.")
+                return
+            }
             let cleaned = await cleanupTranscription(text)
             guard !Task.isCancelled else { return }
             appendHistory(raw: text, cleaned: cleaned, durationSecs: duration, audioPath: audioPath)
             paste(cleaned, targetPID: targetPID)
-            let detected = (activeLanguage == .automatic) ? " · detectó: \(localTranscriber.lastDetectedLanguage ?? "?")" : ""
-            status = "Dictado pegado (local)\(detected)."
+            if isLocal {
+                let detected = (activeLanguage == .automatic) ? " · detectó: \(localTranscriber.lastDetectedLanguage ?? "?")" : ""
+                status = "Dictado pegado (local)\(detected)."
+            } else {
+                status = "Dictado pegado con \(activeProvider.rawValue)."
+            }
             cursorHUD.hide()
         } catch {
+            // A cancelled in-flight request (URLError.cancelled / CancellationError) is not a failure.
             if Task.isCancelled { return }
-            status = "Falló transcripción local: \(error.localizedDescription)"
+            let label = isLocal ? "local" : activeProvider.rawValue
+            status = "Falló transcripción \(label): \(error.localizedDescription)"
             cursorHUD.hide()
             appendHistory(raw: "Error: \(error.localizedDescription)", cleaned: "Error: \(error.localizedDescription)", durationSecs: duration, audioPath: audioPath)
+        }
+    }
+
+    private func discardRecording(audioPath: String, reason: String) {
+        try? FileManager.default.removeItem(atPath: audioPath)
+        if lastClipPath == audioPath { lastClipPath = "" }
+        status = reason
+        cursorHUD.hide()
+    }
+
+    // MARK: - Transcribir un archivo
+
+    /// Transcribe un audio o video del disco: extrae el audio, lo pasa por el provider activo,
+    /// guarda el texto en history y lo deja en el portapapeles.
+    func transcribeFile(_ url: URL) {
+        guard !fileTranscriptionBusy else { return }
+        fileTranscriptionBusy = true
+        fileTranscriptionStatus = "Extrayendo audio de \(url.lastPathComponent)…"
+        fileTranscriptionTask = Task {
+            defer { fileTranscriptionBusy = false }
+            do {
+                let clip = try await FlowAudioExtractor.extract(from: url)
+                defer { try? FileManager.default.removeItem(at: clip.url) }
+                if activeProvider != .local, clip.bytes > FlowAudioExtractor.cloudUploadLimitBytes {
+                    throw FlowAudioExtractor.ExtractError.tooLargeForCloud(bytes: clip.bytes)
+                }
+                let provider = activeProvider == .local ? "WhisperKit local" : activeProvider.rawValue
+                fileTranscriptionStatus = "Transcribiendo \(FlowStats.durationLabel(minutes: clip.durationSecs / 60)) con \(provider)…"
+                let text = try await transcribe(audioPath: clip.url.path)
+                guard !Task.isCancelled else { return }
+                guard !FlowSpeechGuard.isHallucination(text, peakDB: nil) else {
+                    fileTranscriptionStatus = "No encontré voz en \(url.lastPathComponent)."
+                    return
+                }
+                // Sin limpieza por LLM: en textos largos recorta o reescribe. Sólo el diccionario.
+                let cleaned = FlowLearnedDictionary.apply(to: text)
+                appendHistory(raw: text, cleaned: cleaned, durationSecs: clip.durationSecs, audioPath: nil)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(cleaned, forType: .string)
+                fileTranscriptionStatus = "\(url.lastPathComponent): \(FlowStats.wordCount(cleaned)) palabras copiadas al portapapeles y guardadas en history."
+            } catch {
+                if Task.isCancelled { return }
+                fileTranscriptionStatus = "No pude transcribir \(url.lastPathComponent): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func cancelFileTranscription() {
+        fileTranscriptionTask?.cancel()
+        fileTranscriptionTask = nil
+        fileTranscriptionBusy = false
+        fileTranscriptionStatus = "Transcripción de archivo cancelada."
+    }
+
+    // MARK: - History: copiar, exportar, diccionario
+
+    func copyToClipboard(_ entry: FlowHistoryEntry) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(entry.cleaned, forType: .string)
+        historyStatus = "Dictado copiado al portapapeles."
+    }
+
+    func copyLastDictation() {
+        guard let last = history.first(where: { !$0.isError }) else {
+            status = "Todavía no hay dictados que copiar."
+            return
+        }
+        copyToClipboard(last)
+        status = "Último dictado copiado al portapapeles."
+    }
+
+    func exportHistory(to url: URL) {
+        do {
+            try FlowHistoryQuery.markdown(history).write(to: url, atomically: true, encoding: .utf8)
+            historyStatus = "History exportado a \(url.lastPathComponent)."
+        } catch {
+            historyStatus = "No pude exportar: \(error.localizedDescription)"
+        }
+    }
+
+    func addReplacement(from: String, to: String) {
+        do {
+            let added = try FlowLearnedDictionary.add(from: from, to: to)
+            learnedReplacements = FlowLearnedDictionary.load()
+            historyStatus = added ? "Reemplazo añadido: \(from) → \(to)" : "Escribe dos textos distintos para crear un reemplazo."
+        } catch {
+            historyStatus = "No pude guardar el reemplazo: \(error.localizedDescription)"
+        }
+    }
+
+    func removeReplacement(_ replacement: FlowLearnedReplacement) {
+        do {
+            try FlowLearnedDictionary.remove(replacement)
+            learnedReplacements = FlowLearnedDictionary.load()
+            historyStatus = "Reemplazo eliminado: \(replacement.from) → \(replacement.to)"
+        } catch {
+            historyStatus = "No pude eliminar el reemplazo: \(error.localizedDescription)"
         }
     }
 
@@ -342,6 +466,7 @@ final class FlowState: ObservableObject {
             recorder.record()
             self.recorder = recorder
             startedAt = Date()
+            recordingPeakDB = Self.noSignalDB
             isRecording = true
             lastClipPath = url.path
             status = "Grabando dictado..."
@@ -368,39 +493,22 @@ final class FlowState: ObservableObject {
         let targetPID = pasteTargetPID
         pasteTargetPID = nil
 
+        let peakDB = recordingPeakDB
+
         transcriptionTask?.cancel()
+        if FlowSpeechGuard.isSilent(peakDB: peakDB, durationSecs: duration) {
+            discardRecording(audioPath: audioPath, reason: "No detecté voz: no envié nada a transcribir.")
+            return
+        }
         if activeProvider == .local {
             status = localModelReady
                 ? "Transcribiendo local con WhisperKit..."
                 : "Preparando modelo local (primera vez compila, puede tardar)…"
-            transcriptionTask = Task {
-                await transcribeLocalRecording(audioPath: audioPath, duration: duration, targetPID: targetPID)
-            }
         } else {
             status = "Transcribiendo con \(activeProvider.rawValue)..."
-            transcriptionTask = Task {
-                await transcribeCloudRecording(audioPath: audioPath, duration: duration, targetPID: targetPID)
-            }
         }
-    }
-
-    private func transcribeCloudRecording(audioPath: String, duration: Double, targetPID: pid_t?) async {
-        do {
-            let text = try await cloudTranscription(audioPath: audioPath)
-            // Superseded by a newer dictation: stay silent, don't paste or log.
-            guard !Task.isCancelled else { return }
-            let cleaned = await cleanupTranscription(text)
-            guard !Task.isCancelled else { return }
-            appendHistory(raw: text, cleaned: cleaned, durationSecs: duration, audioPath: audioPath)
-            paste(cleaned, targetPID: targetPID)
-            status = "Dictado pegado con \(activeProvider.rawValue)."
-            cursorHUD.hide()
-        } catch {
-            // A cancelled in-flight request (URLError.cancelled / CancellationError) is not a failure.
-            if Task.isCancelled { return }
-            status = "Falló transcripción \(activeProvider.rawValue): \(error.localizedDescription)"
-            cursorHUD.hide()
-            appendHistory(raw: "Error: \(error.localizedDescription)", cleaned: "Error: \(error.localizedDescription)", durationSecs: duration, audioPath: audioPath)
+        transcriptionTask = Task {
+            await transcribeRecording(audioPath: audioPath, duration: duration, targetPID: targetPID, peakDB: peakDB)
         }
     }
 
@@ -630,6 +738,7 @@ final class FlowState: ObservableObject {
                 guard let self, let recorder = self.recorder else { return }
                 recorder.updateMeters()
                 let db = recorder.averagePower(forChannel: 0)
+                self.recordingPeakDB = max(self.recordingPeakDB, db)
                 self.micLevel = max(0, min(1, pow(10, Double(db) / 35)))
                 self.cursorHUD.update(level: self.micLevel, mode: .recording)
             }

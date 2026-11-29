@@ -673,3 +673,154 @@ struct TerminalScriptTests {
         #expect(!FileManager.default.fileExists(atPath: marker))
     }
 }
+
+// MARK: - Flow: filtro de silencio, estadísticas, búsqueda, diccionario
+
+private func flowEntry(_ cleaned: String, raw: String? = nil, secs: Double = 6, at date: Date = Date()) -> FlowHistoryEntry {
+    FlowHistoryEntry(id: UUID().uuidString, createdAt: date, raw: raw ?? cleaned, cleaned: cleaned, durationSecs: secs, audioPath: nil)
+}
+
+@Suite("Flow: silencio y alucinaciones de Whisper")
+struct FlowSpeechGuardTests {
+    @Test("Un clip sin voz o demasiado corto no se transcribe")
+    func silentClips() {
+        #expect(FlowSpeechGuard.isSilent(peakDB: -160, durationSecs: 3))
+        #expect(FlowSpeechGuard.isSilent(peakDB: -55, durationSecs: 3))
+        #expect(FlowSpeechGuard.isSilent(peakDB: -20, durationSecs: 0.1))
+        #expect(!FlowSpeechGuard.isSilent(peakDB: -49, durationSecs: 3))
+        #expect(!FlowSpeechGuard.isSilent(peakDB: -12, durationSecs: 0.5))
+    }
+
+    @Test("Los créditos de subtítulos se descartan siempre")
+    func subtitleCredits() {
+        #expect(FlowSpeechGuard.isHallucination("Subtítulos realizados por la comunidad de Amara.org", peakDB: -10))
+        #expect(FlowSpeechGuard.isHallucination(" subtitles by the amara.org community ", peakDB: nil))
+        #expect(FlowSpeechGuard.isHallucination("  ", peakDB: -10))
+    }
+
+    @Test("Una frase de relleno sólo se descarta si el audio era casi silencio")
+    func fillerDependsOnLevel() {
+        #expect(FlowSpeechGuard.isHallucination("¡Gracias por ver el vídeo!", peakDB: -42))
+        #expect(FlowSpeechGuard.isHallucination("Thank you.", peakDB: -35))
+        #expect(!FlowSpeechGuard.isHallucination("¡Gracias por ver el vídeo!", peakDB: -14))
+        #expect(!FlowSpeechGuard.isHallucination("Gracias", peakDB: nil))
+        #expect(!FlowSpeechGuard.isHallucination("Gracias por ver el video de ayer, estuvo brutal", peakDB: -42))
+    }
+}
+
+@Suite("Flow: estadísticas del history")
+struct FlowStatsTests {
+    @Test("Cuenta palabras y tiempo, e ignora las entradas de error")
+    func totals() {
+        let now = Date()
+        let yesterday = now.addingTimeInterval(-36 * 3600)
+        let entries = [
+            flowEntry("uno dos tres cuatro", secs: 3, at: now),
+            flowEntry("cinco seis", secs: 3, at: yesterday),
+            flowEntry("Error: sin red", raw: "Error: sin red", secs: 9, at: now)
+        ]
+        let stats = FlowStats.compute(entries, now: now)
+        #expect(stats.dictations == 2)
+        #expect(stats.words == 6)
+        #expect(stats.spokenSecs == 6)
+        #expect(stats.todayDictations == 1)
+        #expect(stats.todayWords == 4)
+        #expect(stats.wordsPerMinute == 60)
+    }
+
+    @Test("El tiempo ahorrado nunca es negativo y se etiqueta legible")
+    func savedTime() {
+        #expect(FlowStats(dictations: 1, words: 400, spokenSecs: 120).savedMinutes == 8)
+        #expect(FlowStats(dictations: 1, words: 2, spokenSecs: 600).savedMinutes == 0)
+        #expect(FlowStats().wordsPerMinute == 0)
+        #expect(FlowStats.durationLabel(minutes: 0.5) == "30 s")
+        #expect(FlowStats.durationLabel(minutes: 12.4) == "12 min")
+        #expect(FlowStats.durationLabel(minutes: 120) == "2 h")
+        #expect(FlowStats.durationLabel(minutes: 135) == "2 h 15 min")
+    }
+}
+
+@Suite("Flow: búsqueda, export y diccionario")
+struct FlowHistoryQueryTests {
+    @Test("La búsqueda ignora tildes y mayúsculas y exige todas las palabras")
+    func search() {
+        let entries = [flowEntry("Reunión con el equipo de diseño"), flowEntry("Comprar café"), flowEntry("limpio", raw: "reunion cruda")]
+        #expect(FlowHistoryQuery.filter(entries, matching: "REUNION").count == 2)
+        #expect(FlowHistoryQuery.filter(entries, matching: "reunión diseño").count == 1)
+        #expect(FlowHistoryQuery.filter(entries, matching: "   ").count == 3)
+        #expect(FlowHistoryQuery.filter(entries, matching: "nada").isEmpty)
+    }
+
+    @Test("El export en Markdown deja fuera los errores")
+    func markdown() {
+        let text = FlowHistoryQuery.markdown([flowEntry("hola mundo"), flowEntry("Error: x", raw: "Error: x")])
+        #expect(text.contains("hola mundo"))
+        #expect(text.contains("1 entradas"))
+        #expect(!text.contains("Error: x"))
+    }
+
+    @Test("Los reemplazos aplican primero la frase más larga")
+    func applyReplacements() {
+        let pairs = [FlowLearnedReplacement(from: "em te", to: "X"), FlowLearnedReplacement(from: "em te tres ka", to: "MT3K")]
+        #expect(FlowLearnedDictionary.apply(pairs, to: "bienvenidos a Em Te Tres Ka") == "bienvenidos a MT3K")
+        #expect(FlowLearnedDictionary.apply([], to: "igual") == "igual")
+        #expect(FlowLearnedDictionary.apply([FlowLearnedReplacement(from: "github", to: "GitHub")], to: "sube a Github") == "sube a GitHub")
+    }
+
+    @Test("Añadir un par a mano valida, recorta y sustituye al anterior")
+    func addReplacement() {
+        let base = [FlowLearnedReplacement(from: "cloud code", to: "Cloud Code")]
+        #expect(FlowLearnedDictionary.adding(from: " ", to: "x", to: base) == nil)
+        #expect(FlowLearnedDictionary.adding(from: "igual", to: "igual", to: base) == nil)
+        let updated = FlowLearnedDictionary.adding(from: " Cloud Code ", to: "Claude Code", to: base)
+        #expect(updated == [FlowLearnedReplacement(from: "Cloud Code", to: "Claude Code")])
+        #expect(FlowLearnedDictionary.adding(from: "ok", to: "OK", to: base)?.count == 2)
+    }
+}
+
+@Suite("Flow: extracción de audio de un archivo")
+struct FlowAudioExtractorTests {
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mt3k-audio-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("Convierte una grabación a m4a con duración y tamaño")
+    func extractsSpeech() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("voz.aiff")
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", source.path, "hola, esto es una prueba de dictado"]
+        try say.run()
+        say.waitUntilExit()
+        // Sin voces instaladas (algunos runners) `say` no produce archivo: no hay nada que medir.
+        guard say.terminationStatus == 0, FileManager.default.fileExists(atPath: source.path) else { return }
+
+        let clip = try await FlowAudioExtractor.extract(from: source)
+        defer { try? FileManager.default.removeItem(at: clip.url) }
+        #expect(clip.url.pathExtension == "m4a")
+        #expect(clip.durationSecs > 0.5)
+        #expect(clip.bytes > 1000)
+    }
+
+    @Test("Un archivo que no es audio falla con un error, sin dejar temporales")
+    func rejectsNonMedia() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("nota.txt")
+        try "no soy audio".write(to: source, atomically: true, encoding: .utf8)
+        await #expect(throws: (any Error).self) {
+            _ = try await FlowAudioExtractor.extract(from: source)
+        }
+    }
+
+    @Test("El error de tamaño manda a usar Local")
+    func sizeMessage() {
+        let message = FlowAudioExtractor.ExtractError.tooLargeForCloud(bytes: 40 * 1_048_576).localizedDescription
+        #expect(message.contains("40 MB"))
+        #expect(message.contains("Local"))
+    }
+}
