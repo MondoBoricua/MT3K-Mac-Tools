@@ -31,6 +31,7 @@ struct MT3KMacToolsApp: App {
     @AppStorage("menuMetricCPUEnabled") private var menuMetricCPUEnabled: Bool = false
     @AppStorage("menuMetricGPUEnabled") private var menuMetricGPUEnabled: Bool = false
     @AppStorage("menuMetricRAMEnabled") private var menuMetricRAMEnabled: Bool = false
+    @AppStorage("menuMetricNetworkEnabled") private var menuMetricNetworkEnabled: Bool = false
     @AppStorage("batteryGuardEnabled") private var batteryGuardEnabled = false
     @AppStorage("batteryGuardLimit") private var batteryGuardLimit = 80.0
     @AppStorage("batteryGuardResumeBelow") private var batteryGuardResumeBelow = 75.0
@@ -127,6 +128,15 @@ struct MT3KMacToolsApp: App {
         compactMetricExtra(.cpu, isInserted: $menuMetricCPUEnabled)
         compactMetricExtra(.gpu, isInserted: $menuMetricGPUEnabled)
         compactMetricExtra(.ram, isInserted: $menuMetricRAMEnabled)
+
+        MenuBarExtra(isInserted: $menuMetricNetworkEnabled) {
+            NetworkMenuContent()
+        } label: {
+            NetworkMenuLabel()
+                .task { NetworkMonitor.shared.start() }
+                .onDisappear { NetworkMonitor.shared.stop() }
+        }
+        .menuBarExtraStyle(.window)
     }
 
     private func compactMetricExtra(

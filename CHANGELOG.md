@@ -6,6 +6,7 @@
 - **Flow: transcribe a file.** Drop an audio or video file on the Flow pane (or pick one) and the transcript lands in history and on the clipboard. Works with the Local, Groq and OpenAI providers; cloud uploads are limited to 25 MB of extracted audio.
 - **Flow: usage stats.** Words today, words in history, speaking speed and time saved compared with typing.
 - **Flow: searchable history.** Search past dictations, copy any of them, show more than the last eight and export everything as Markdown. The menu bar gets "Copiar último dictado".
+- **Network meter.** A new menu bar meter shows upload and download speed, with a popover for peaks, session totals, a download history and the local IP. Enable it in Settings; it only samples while it is visible.
 - **Flow: editable dictionary.** Add replacements by hand (names, brands, acronyms) and remove the ones you no longer want. Case-only fixes such as "github" → "GitHub" now apply.
 
 ### Fixes
