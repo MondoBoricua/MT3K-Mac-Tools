@@ -1,5 +1,5 @@
 {
-  "originHash" : "950b9906e1b173a8c58afc2a1b0d0ce1f8d28d902574f575f5540a6666346a08",
+  "originHash" : "de4281c6ce2889906bcdcaca70df349971b39c767f1da529375f2d1e2636f909",
   "pins" : [
     {
       "identity" : "argmax-oss-swift",
@@ -15,7 +15,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/srimanachanta/SMCKit.git",
       "state" : {
-        "revision" : "8286f3b11ad9801405e0be062a07e557fb654019"
+        "revision" : "e85bf5f3ae37990482f35039d6add98b0a8d5070"
       }
     },
     {
@@ -23,8 +23,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-argument-parser.git",
       "state" : {
-        "revision" : "ca37474853a4b5f59a22c74bfdd449b1f6bc4cc2",
-        "version" : "1.8.1"
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
       }
     }
   ],

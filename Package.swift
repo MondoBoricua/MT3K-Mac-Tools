@@ -9,7 +9,7 @@ let package = Package(
         .executable(name: "mt3k-battery-helper", targets: ["MT3KBatteryHelper"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/srimanachanta/SMCKit.git", revision: "8286f3b11ad9801405e0be062a07e557fb654019"),
+        .package(url: "https://github.com/srimanachanta/SMCKit.git", revision: "e85bf5f3ae37990482f35039d6add98b0a8d5070"),
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift", from: "1.1.0"),
     ],
     targets: [
