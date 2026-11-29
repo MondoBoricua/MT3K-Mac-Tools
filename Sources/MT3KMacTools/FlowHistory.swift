@@ -150,19 +150,25 @@ enum FlowLearnedDictionary {
                 replacements.append(pair)
             }
         }
-        if replacements.count > 200 {
-            replacements.removeFirst(replacements.count - 200)
+        if replacements.count > maxReplacements {
+            replacements.removeFirst(replacements.count - maxReplacements)
         }
         try save(replacements)
         return pairs
     }
 
+    static let maxReplacements = 200
+
     static func apply(to text: String) -> String {
+        apply(load(), to: text)
+    }
+
+    /// Aplica los reemplazos de más largo a más corto para que una frase gane a sus palabras sueltas.
+    static func apply(_ replacements: [FlowLearnedReplacement], to text: String) -> String {
         var output = text
-        let replacements = load().sorted { $0.from.count > $1.from.count }
-        for replacement in replacements {
-            guard !replacement.from.isEmpty,
-                  replacement.from.caseInsensitiveCompare(replacement.to) != .orderedSame else { continue }
+        for replacement in replacements.sorted(by: { $0.from.count > $1.from.count }) {
+            // Un par que sólo cambia mayúsculas ("github" → "GitHub") también vale: es idempotente.
+            guard !replacement.from.isEmpty, replacement.from != replacement.to else { continue }
             output = output.replacingOccurrences(
                 of: replacement.from,
                 with: replacement.to,
@@ -170,6 +176,25 @@ enum FlowLearnedDictionary {
             )
         }
         return output
+    }
+
+    /// Lista resultante de añadir un par escrito a mano; `nil` si el par no es válido.
+    static func adding(from: String, to: String, to replacements: [FlowLearnedReplacement]) -> [FlowLearnedReplacement]? {
+        let from = from.trimmingCharacters(in: .whitespacesAndNewlines)
+        let to = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !from.isEmpty, !to.isEmpty, from != to else { return nil }
+        let kept = replacements.filter { $0.from.caseInsensitiveCompare(from) != .orderedSame }
+        return Array((kept + [FlowLearnedReplacement(from: from, to: to)]).suffix(maxReplacements))
+    }
+
+    static func add(from: String, to: String) throws -> Bool {
+        guard let updated = adding(from: from, to: to, to: load()) else { return false }
+        try save(updated)
+        return true
+    }
+
+    static func remove(_ replacement: FlowLearnedReplacement) throws {
+        try save(load().filter { $0.id != replacement.id })
     }
 
     private static func save(_ replacements: [FlowLearnedReplacement]) throws {

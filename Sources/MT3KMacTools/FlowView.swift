@@ -5,6 +5,7 @@ import AVFoundation
 import IOKit.hid
 import Security
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct FlowView: View {
     @EnvironmentObject var flow: FlowState
@@ -20,18 +21,26 @@ struct FlowView: View {
     @State private var hotkeyMonitor: Any?
     @State private var selectedHistoryID: String?
     @State private var correctionText = ""
+    @State private var historySearch = ""
+    @State private var historyLimit = FlowView.historyPageSize
+    @State private var newReplacementFrom = ""
+    @State private var newReplacementTo = ""
+    @State private var fileDropTargeted = false
+
+    private static let historyPageSize = 8
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
                 statusGrid
+                statsPanel
                 quickStartPanel
+                filePanel
                 settingsPanel
                 providerPanel
                 historyPanel
-                pipelinePanel
-                roadmapPanel
+                dictionaryPanel
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -409,36 +418,119 @@ struct FlowView: View {
         provider == .groq ? "gsk_..." : "sk-..."
     }
 
-    private var pipelinePanel: some View {
-        FlowPanel(title: "Pipeline", symbol: "point.3.connected.trianglepath.dotted") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
-                FlowStepCard(title: "Hotkey", detail: "Carbon toggle listo para conectar", symbol: "keyboard", ready: false)
-                FlowStepCard(title: "Audio", detail: "Mic test y metering activo", symbol: "waveform", ready: true)
-                FlowStepCard(title: "Transcripción", detail: "WhisperKit local · Groq · OpenAI", symbol: "text.bubble", ready: true)
-                FlowStepCard(title: "Cleanup", detail: "Reglas + Ollama opcional", symbol: "wand.and.stars", ready: false)
-                FlowStepCard(title: "Paste", detail: "AX + Cmd-V con detección terminal", symbol: "doc.on.clipboard", ready: false)
-                FlowStepCard(title: "HUD", detail: "Pastilla flotante con waveform", symbol: "rectangle.inset.filled", ready: false)
+    private var statsPanel: some View {
+        let stats = FlowStats.compute(flow.history)
+        return FlowPanel(title: "Tu dictado", symbol: "chart.bar.fill") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                FlowStatTile(value: "\(stats.todayWords)", label: "palabras hoy", detail: "\(stats.todayDictations) dictados", color: Theme.accent)
+                FlowStatTile(value: "\(stats.words)", label: "palabras en history", detail: "\(stats.dictations) dictados", color: Theme.blue)
+                FlowStatTile(value: stats.wordsPerMinute > 0 ? "\(stats.wordsPerMinute)" : "—", label: "palabras por minuto", detail: "hablando", color: Theme.amber)
+                FlowStatTile(
+                    value: FlowStats.durationLabel(minutes: stats.savedMinutes),
+                    label: "ahorrados",
+                    detail: "frente a teclear a \(Int(FlowStats.typingWordsPerMinute)) ppm",
+                    color: Theme.green
+                )
             }
         }
     }
 
+    private var filePanel: some View {
+        FlowPanel(title: "Transcribir un archivo", symbol: "doc.badge.arrow.up.fill") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Audio o video (notas de voz, grabaciones de OBS, reuniones). Usa el provider e idioma de arriba; el texto queda en history y en el portapapeles.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+
+                HStack(spacing: 10) {
+                    if flow.fileTranscriptionBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(flow.fileTranscriptionStatus)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(12)
+                .background(Color.white.opacity(fileDropTargeted ? 0.12 : 0.045))
+                .clipShape(.rect(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        .foregroundStyle(fileDropTargeted ? Theme.accent : Theme.border.opacity(0.6))
+                )
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10)], spacing: 10) {
+                    if flow.fileTranscriptionBusy {
+                        FlowActionButton(title: "Cancelar", symbol: "xmark.circle.fill", color: .red) {
+                            flow.cancelFileTranscription()
+                        }
+                    } else {
+                        FlowActionButton(title: "Elegir archivo…", symbol: "folder.badge.plus", color: Theme.accent) {
+                            chooseFileToTranscribe()
+                        }
+                    }
+                }
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first, !flow.fileTranscriptionBusy else { return false }
+            flow.transcribeFile(url)
+            return true
+        } isTargeted: { fileDropTargeted = $0 }
+    }
+
+    private func chooseFileToTranscribe() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = "Transcribir"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        flow.transcribeFile(url)
+    }
+
+    private var filteredHistory: [FlowHistoryEntry] {
+        FlowHistoryQuery.filter(flow.history, matching: historySearch)
+    }
+
     private var historyPanel: some View {
-        FlowPanel(title: "History y aprendizaje", symbol: "clock.arrow.circlepath") {
+        let matches = filteredHistory
+        return FlowPanel(title: "History y aprendizaje", symbol: "clock.arrow.circlepath") {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Corrige el texto final cuando Flow se equivoque. La corrección se guarda en history y aprende pares para reemplazos futuros.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
+
+                HStack(spacing: 10) {
+                    TextField("Buscar en \(flow.history.count) dictados", text: $historySearch)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 320)
+                        .onChange(of: historySearch) { historyLimit = Self.historyPageSize }
+                    Spacer()
+                    Button {
+                        exportHistory()
+                    } label: {
+                        Label("Exportar Markdown", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(flow.history.isEmpty)
+                }
 
                 Text(flow.historyStatus)
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
 
                 if flow.history.isEmpty {
-                    ContentUnavailableView("Sin dictados todavía", systemImage: "text.bubble", description: Text("Cuando Flow transcriba, las entradas aparecerán aquí para corregir palabras. Las pruebas de micrófono también dejan una entrada temporal."))
+                    ContentUnavailableView("Sin dictados todavía", systemImage: "text.bubble", description: Text("Cuando Flow transcriba, las entradas aparecerán aquí para corregir palabras."))
                         .frame(maxWidth: .infinity, minHeight: 120)
+                } else if matches.isEmpty {
+                    Text("Ningún dictado contiene \"\(historySearch)\".")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
                 } else {
                     LazyVStack(spacing: 8) {
-                        ForEach(flow.history.prefix(8)) { entry in
+                        ForEach(matches.prefix(historyLimit)) { entry in
                             FlowHistoryRow(
                                 entry: entry,
                                 isSelected: selectedHistoryID == entry.id,
@@ -450,6 +542,7 @@ struct FlowView: View {
                                 save: {
                                     flow.updateHistoryCorrection(entry, cleaned: correctionText)
                                 },
+                                copy: { flow.copyToClipboard(entry) },
                                 delete: {
                                     flow.deleteHistoryEntry(entry)
                                     if selectedHistoryID == entry.id {
@@ -460,29 +553,72 @@ struct FlowView: View {
                             )
                         }
                     }
-                }
-
-                if !flow.learnedReplacements.isEmpty {
-                    Divider()
-                    Text("Aprendido")
-                        .font(.caption.bold())
-                        .foregroundStyle(Theme.textSecondary)
-                    FlowTagCloud(items: flow.learnedReplacements.suffix(10).map { "\($0.from) → \($0.to)" })
+                    if matches.count > historyLimit {
+                        Button("Ver \(min(Self.historyPageSize * 3, matches.count - historyLimit)) más (\(matches.count - historyLimit) ocultos)") {
+                            historyLimit += Self.historyPageSize * 3
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
                 }
             }
         }
     }
 
-    private var roadmapPanel: some View {
-        FlowPanel(title: "Siguiente implementación", symbol: "list.bullet.rectangle.fill") {
-            VStack(alignment: .leading, spacing: 8) {
-                FlowRoadmapRow(text: "AudioCapture 16 kHz mono Float32 + DSP puro testeable.", done: false)
-                FlowRoadmapRow(text: "Paster con AX insert y fallback único Cmd-V para terminales.", done: false)
-                FlowRoadmapRow(text: "CloudTranscriber compatible Groq/OpenAI con API keys en Keychain.", done: false)
-                FlowRoadmapRow(text: "WhisperKit local + limpieza gemma3:1b (transcripción 100% offline).", done: true)
-                FlowRoadmapRow(text: "HUD NSPanel multi-monitor siguiendo el cursor.", done: false)
+    private func exportHistory() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "mt3k-flow-dictados.md"
+        panel.allowedContentTypes = [.plainText]
+        panel.allowsOtherFileTypes = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        flow.exportHistory(to: url)
+    }
+
+    private var dictionaryPanel: some View {
+        FlowPanel(title: "Diccionario", symbol: "character.book.closed.fill") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Reemplazos que Flow aplica a cada dictado: nombres propios, siglas, marcas. Se aprenden al corregir en history o los escribes aquí.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+
+                HStack(spacing: 8) {
+                    TextField("Cuando oiga…", text: $newReplacementFrom)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 220)
+                    Image(systemName: "arrow.right")
+                        .foregroundStyle(Theme.textSecondary)
+                    TextField("escribe…", text: $newReplacementTo)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 220)
+                        .onSubmit { addReplacement() }
+                    Button("Añadir") { addReplacement() }
+                        .buttonStyle(.bordered)
+                        .disabled(newReplacementFrom.trimmingCharacters(in: .whitespaces).isEmpty
+                                  || newReplacementTo.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Spacer()
+                }
+
+                if flow.learnedReplacements.isEmpty {
+                    Text("Todavía no hay reemplazos.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8)], spacing: 8) {
+                        ForEach(flow.learnedReplacements.reversed()) { replacement in
+                            FlowReplacementChip(replacement: replacement) {
+                                flow.removeReplacement(replacement)
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private func addReplacement() {
+        flow.addReplacement(from: newReplacementFrom, to: newReplacementTo)
+        newReplacementFrom = ""
+        newReplacementTo = ""
     }
 }
 
@@ -535,6 +671,13 @@ struct FlowMenuBarContent: View {
                 Label(flow.isRecording ? "Detener prueba" : "Probar micrófono",
                       systemImage: flow.isRecording ? "stop.fill" : "record.circle")
             }
+
+            Button {
+                flow.copyLastDictation()
+            } label: {
+                Label("Copiar último dictado", systemImage: "doc.on.doc")
+            }
+            .disabled(flow.history.isEmpty)
 
             Button {
                 openWindow(id: "main")

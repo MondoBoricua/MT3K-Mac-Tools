@@ -110,38 +110,13 @@ struct FlowActionButton: View {
     }
 }
 
-struct FlowStepCard: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    let ready: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(ready ? Theme.green : Theme.amber)
-            Text(title)
-                .font(.system(size: 13, weight: .bold))
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-        .background(Color.white.opacity(0.045))
-        .clipShape(.rect(cornerRadius: 10))
-    }
-}
-
 struct FlowHistoryRow: View {
     let entry: FlowHistoryEntry
     let isSelected: Bool
     @Binding var correctionText: String
     let select: () -> Void
     let save: () -> Void
+    let copy: () -> Void
     let delete: () -> Void
 
     var body: some View {
@@ -161,8 +136,20 @@ struct FlowHistoryRow: View {
                     }
                     Spacer()
                 }
+                .padding(.trailing, 22)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .overlay(alignment: .topTrailing) {
+                if !entry.isError {
+                    Button(action: copy) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Copiar este dictado")
+                }
+            }
 
             if isSelected {
                 Text("Raw: \(entry.raw)")
@@ -193,38 +180,55 @@ struct FlowHistoryRow: View {
     }
 }
 
-struct FlowTagCloud: View {
-    let items: [String]
+struct FlowReplacementChip: View {
+    let replacement: FlowLearnedReplacement
+    let remove: () -> Void
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
-            ForEach(items, id: \.self) { item in
-                Text(item)
+        HStack(spacing: 6) {
+            Text("\(replacement.from) → \(replacement.to)")
+                .font(.caption)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: remove) {
+                Image(systemName: "xmark.circle.fill")
                     .font(.caption)
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.blue.opacity(0.12))
-                    .foregroundStyle(Theme.textSecondary)
-                    .clipShape(.rect(cornerRadius: 7))
             }
+            .buttonStyle(.plain)
+            .help("Eliminar este reemplazo")
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Theme.blue.opacity(0.12))
+        .foregroundStyle(Theme.textSecondary)
+        .clipShape(.rect(cornerRadius: 7))
     }
 }
 
-struct FlowRoadmapRow: View {
-    let text: String
-    let done: Bool
+struct FlowStatTile: View {
+    let value: String
+    let label: String
+    let detail: String
+    let color: Color
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(done ? Theme.green : Theme.textSecondary)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(done ? .primary : Theme.textSecondary)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value)
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+            Text(detail)
+                .font(.caption2)
+                .foregroundStyle(Theme.textSecondary)
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.045))
+        .clipShape(.rect(cornerRadius: 10))
     }
 }
 
