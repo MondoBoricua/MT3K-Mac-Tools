@@ -44,6 +44,8 @@ final class BatteryGuardState: ObservableObject {
     @Published var daemonConfig: (enabled: Bool, limit: Int, resume: Int)?
     @Published var topUpActive = false
     @Published var output = ""
+    @Published var nativeLimit: Int?
+    @Published var controlMode: ChargeControlMode = .unavailable
 
     private var helperURL: URL? {
         if let bundled = Bundle.main.url(forResource: "mt3k-battery-helper", withExtension: nil) {
@@ -89,6 +91,9 @@ final class BatteryGuardState: ObservableObject {
             daemonAutonomous = false
             topUpActive = false
         }
+        nativeLimit = await NativeChargeLimit.currentOffMain()
+        controlMode = NativeChargeLimit.mode(hasGuardControl: probe.hasModernControl || probe.bclm, nativeSupported: NativeChargeLimit.supportedNow())
+        if controlMode == .nativeOnly { UserDefaults.standard.removeObject(forKey: "batteryGuardEnabled") }
         if !reading.hasBattery {
             status = "No se detectó batería interna."
         } else if !helperAvailable {
@@ -99,6 +104,8 @@ final class BatteryGuardState: ObservableObject {
             status = "Control SMC disponible para pausar/reanudar carga."
         } else if probe.bclm {
             status = "Control legacy Intel disponible vía BCLM."
+        } else if controlMode == .nativeOnly {
+            status = NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit)
         } else {
             status = "Este Mac no expone llaves SMC compatibles para control nativo."
         }
@@ -114,6 +121,7 @@ final class BatteryGuardState: ObservableObject {
     }
 
     func startGuard(limit: Int, resumeBelow: Int) async -> Bool {
+        guard controlMode != .nativeOnly else { status = NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit); return false }
         guard reading.hasBattery else {
             status = "No hay batería interna para controlar."
             return false
@@ -167,6 +175,8 @@ final class BatteryGuardState: ObservableObject {
     func stopGuard() async {
         busy = true
         defer { busy = false }
+        // En nativeOnly el límite lo lleva macOS: nada que resetear ni comandos al daemon.
+        guard controlMode != .nativeOnly else { status = NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit); return }
         do {
             // Tell the daemon to stop autonomous enforcement before clearing SMC state.
             _ = try? await runDaemonCommand(args: ["config", "set", "0", "100", "95"])
@@ -296,8 +306,11 @@ final class BatteryGuardState: ObservableObject {
         return !daemon.enabled || daemon.limit != appLimit || daemon.resume != appResume
     }
 
-    nonisolated static func loopPlan(guardEnabled: Bool, daemonAutonomous: Bool) -> (evaluate: Bool, interval: Int) {
-        (evaluate: guardEnabled && !daemonAutonomous, interval: daemonAutonomous ? 60 : 30)
+    nonisolated static func loopPlan(
+        guardEnabled: Bool, daemonAutonomous: Bool, nativeOnly: Bool = false
+    ) -> (evaluate: Bool, interval: Int) {
+        if nativeOnly { return (evaluate: false, interval: 60) }
+        return (evaluate: guardEnabled && !daemonAutonomous, interval: daemonAutonomous ? 60 : 30)
     }
 
     private func readProbe() async -> (probe: BatterySMCProbe, viaDaemon: Bool) {
@@ -584,6 +597,24 @@ struct BatteryGuardView: View {
 
     private var controlPanel: some View {
         SystemPanel(title: "Charge Limit", symbol: "slider.horizontal.3") {
+            if state.controlMode == .nativeOnly {
+                NativeChargeLimitSection(
+                    limit: state.nativeLimit,
+                    daemonInstalled: state.daemonInstalled,
+                    busy: state.busy,
+                    onOpenSettings: { state.openBatterySettings() },
+                    onRemoveHelper: { Task { await state.uninstallDaemon(auth: auth) } }
+                )
+            } else {
+                guardControls
+            }
+        }
+    }
+
+    /// Controles clásicos de Battery Guard; se muestran solo cuando el helper
+    /// tiene control de carga (`guardAvailable` y derivados).
+    private var guardControls: some View {
+        Group {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(state.reading.percent)%")
@@ -602,7 +633,7 @@ struct BatteryGuardView: View {
                     .disabled(state.busy || !state.helperAvailable || !state.reading.hasBattery)
 
                     HStack {
-                        BadgePill(text: state.probe.hasModernControl ? "Control compatible" : (state.probe.bclm ? "Límite legacy" : "Sin control"), color: state.probe.hasModernControl || state.probe.bclm ? Theme.green : Theme.amber)
+                        BadgePill(text: controlBadgeText, color: controlBadgeColor)
                         BadgePill(text: state.daemonReachable ? "Helper activo" : "Helper requerido", color: state.daemonReachable ? Theme.green : Theme.amber)
                     }
                 }
@@ -622,6 +653,11 @@ struct BatteryGuardView: View {
                 Text("Deja Apple Charge Limit en 100% y Optimized Battery Charging apagado para evitar que macOS compita con MT3K.")
                     .font(.caption)
                     .foregroundColor(Theme.textSecondary)
+                if let native = state.nativeLimit, native < 100 {
+                    Text("macOS también trae Charge Limit activo en \(native)%: usa solo uno de los dos límites para que no compitan.")
+                        .font(.caption)
+                        .foregroundColor(Theme.amber)
+                }
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
@@ -732,52 +768,5 @@ private struct BatteryMetricCard: View {
         .background(color.opacity(0.10))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.25)))
         .clipShape(.rect(cornerRadius: 8))
-    }
-}
-
-private struct BatteryActionCard: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    let color: Color
-    let busy: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                if busy {
-                    ProgressView().controlSize(.small).tint(color)
-                        .frame(width: 26)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.title3)
-                        .foregroundColor(color)
-                        .frame(width: 26)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.86)
-                        .frame(height: 34, alignment: .topLeading)
-                    Text(detail)
-                        .font(.caption2)
-                        .foregroundColor(Theme.textSecondary)
-                        .lineLimit(3)
-                        .truncationMode(.tail)
-                        .frame(height: 42, alignment: .topLeading)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
-            .background(color.opacity(0.10))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.30)))
-            .clipShape(.rect(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .disabled(busy)
     }
 }

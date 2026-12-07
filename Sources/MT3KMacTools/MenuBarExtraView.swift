@@ -253,7 +253,7 @@ struct MenuBarContent: View {
                       ? "Cancelar top-up (cargando a 100%)"
                       : "Carga completa por hoy: suspende el límite hasta 100% o desconexión")
             }
-            if battery.reading.hasBattery {
+            if battery.reading.hasBattery, battery.controlMode != .nativeOnly {
                 Toggle("", isOn: guardBinding)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
@@ -269,7 +269,14 @@ struct MenuBarContent: View {
     private var batteryDetail: String {
         guard battery.reading.hasBattery else { return "Sin batería interna" }
         var parts = ["\(battery.reading.percent)%"]
-        if battery.topUpActive {
+        if NativeChargeLimit.isHolding(
+            percent: battery.reading.percent,
+            onAC: battery.reading.adapterConnected,
+            isCharging: battery.reading.chargingState == "charging" || battery.reading.chargingState == "finishing charge",
+            limit: battery.nativeLimit
+        ) {
+            parts.append("carga limitada por macOS (\(battery.nativeLimit ?? 0)%)")
+        } else if battery.topUpActive {
             parts.append("top-up a 100%")
         } else if battery.probe.chargingInhibited {
             parts.append("pausado por Guard (\(Int(batteryGuardLimit))%)")

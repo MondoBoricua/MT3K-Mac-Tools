@@ -66,7 +66,7 @@ Requires macOS 14 or later on Apple Silicon. See the [changelog](CHANGELOG.md) f
 - Handles `.pkg`-based casks by handing off to Terminal so sudo has a real TTY.
 - Runs Brave Debloat/Restore through macOS Authorization Services with a session-long admin grant.
 - **MT3K Flow**: native dictation with a global hotkey — local transcription via WhisperKit (offline) or cloud (Groq/OpenAI), optional cleanup with a local Ollama model, learned corrections, and paste-into-frontmost-app.
-- **Battery Guard**: charge-limit control on Apple Silicon via a signed privileged helper that enforces the limit autonomously (SMC charge inhibit), even with the app closed.
+- **Battery Guard**: charge-limit control on Apple Silicon via a signed privileged helper that enforces the limit autonomously (SMC charge inhibit), even with the app closed. On Macs running macOS 26.4+ where Apple's own Charge Limit owns charging and the SMC charge keys are gone, the pane steps aside: it shows the macOS limit and lets you remove the now-unneeded helper, while Macs with working SMC keys keep every Battery Guard control.
 - **Displays / Power / Stats / Ollama** panes: multi-display brightness & gamma, power management, a live system stats dashboard, and a local Ollama model manager.
 - Menu bar suite: main popover with live CPU/GPU/RAM/disk/battery/Ollama status and quick toggles (Caffeine, Battery Guard), plus optional compact per-metric meters.
 - Asks before deleting anything in the storage cleaner, and tells you when a newer version is out.

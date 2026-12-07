@@ -186,7 +186,8 @@ struct MT3KMacToolsApp: App {
             // Daemon autónomo: refrescar y sincronizar cada 60 s; legacy: evaluar cada 30 s.
             let plan = BatteryGuardState.loopPlan(
                 guardEnabled: batteryGuardEnabled,
-                daemonAutonomous: batteryGuardState.daemonAutonomous
+                daemonAutonomous: batteryGuardState.daemonAutonomous,
+                nativeOnly: batteryGuardState.controlMode == .nativeOnly
             )
             if plan.evaluate {
                 _ = await batteryGuardState.evaluateGuard(
@@ -220,7 +221,8 @@ struct MT3KMacToolsApp: App {
             }
             let nextPlan = BatteryGuardState.loopPlan(
                 guardEnabled: batteryGuardEnabled,
-                daemonAutonomous: batteryGuardState.daemonAutonomous
+                daemonAutonomous: batteryGuardState.daemonAutonomous,
+                nativeOnly: batteryGuardState.controlMode == .nativeOnly
             )
             try? await Task.sleep(for: .seconds(nextPlan.interval))
         }
