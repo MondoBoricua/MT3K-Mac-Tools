@@ -13,6 +13,7 @@
 - **Flow: editable dictionary.** Add replacements by hand (names, brands, acronyms) and remove the ones you no longer want. Case-only fixes such as "github" → "GitHub" now apply.
 
 ### Fixes
+- Battery: when macOS already owns the charge limit (native Charge Limit on Apple silicon, macOS 26.4+) and the SMC charge keys no longer exist, the Battery Guard pane stops offering the helper and shows the macOS limit with a shortcut to System Settings, and the helper can be removed from the same pane. Where the SMC keys still work, Battery Guard behaves exactly as before.
 - Flow: a recording with no voice is discarded instead of being sent to the transcription provider, and the phrases Whisper invents over silence ("Subtítulos realizados por la comunidad de Amara.org", "Gracias por ver el video" on a near-silent clip) are no longer pasted.
 - Flow: OpenAI retires its file translation endpoint on 2027-02-26. The provider panel says so, and once it is gone "Translate" with OpenAI shows a clear message pointing to Groq or Local instead of a raw API error.
 
