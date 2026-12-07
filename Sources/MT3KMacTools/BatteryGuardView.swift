@@ -78,7 +78,7 @@ final class BatteryGuardState: ObservableObject {
         async let smcProbe = readProbe()
         reading = await battery
         let probeResult = await smcProbe
-        probe = probeResult.probe
+        probe = probeResult.probe ?? BatterySMCProbe()
         helperAvailable = helperURL != nil
         daemonInstalled = FileManager.default.isExecutableFile(atPath: daemonPath)
         daemonReachable = probeResult.viaDaemon
@@ -92,10 +92,21 @@ final class BatteryGuardState: ObservableObject {
             topUpActive = false
         }
         nativeLimit = await NativeChargeLimit.currentOffMain()
-        controlMode = NativeChargeLimit.mode(hasGuardControl: probe.hasModernControl || probe.bclm, nativeSupported: NativeChargeLimit.supportedNow())
-        if controlMode == .nativeOnly { UserDefaults.standard.removeObject(forKey: "batteryGuardEnabled") }
+        controlMode = NativeChargeLimit.mode(
+            hasGuardControl: probe.hasModernControl || probe.bclm,
+            nativeSupported: NativeChargeLimit.supportedNow(),
+            probeSucceeded: probeResult.probe != nil
+        )
+        // Solo al confirmar nativeOnly y solo si la preferencia seguía activa: sin
+        // probe real el modo es unavailable y la preferencia no se toca.
+        if controlMode == .nativeOnly,
+           UserDefaults.standard.bool(forKey: "batteryGuardEnabled") {
+            UserDefaults.standard.removeObject(forKey: "batteryGuardEnabled")
+        }
         if !reading.hasBattery {
             status = "No se detectó batería interna."
+        } else if controlMode == .nativeOnly {
+            status = NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit)
         } else if !helperAvailable {
             status = "Helper SMC no encontrado en el bundle."
         } else if !daemonReachable {
@@ -104,8 +115,6 @@ final class BatteryGuardState: ObservableObject {
             status = "Control SMC disponible para pausar/reanudar carga."
         } else if probe.bclm {
             status = "Control legacy Intel disponible vía BCLM."
-        } else if controlMode == .nativeOnly {
-            status = NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit)
         } else {
             status = "Este Mac no expone llaves SMC compatibles para control nativo."
         }
@@ -194,6 +203,7 @@ final class BatteryGuardState: ObservableObject {
         if reason == "background" {
             // Detectar arranque, recuperación o actualización del daemon antes de decidir.
             await refresh()
+            if controlMode == .nativeOnly { return false }
             if daemonAutonomous { return true }
         }
         guard reading.hasBattery, helperAvailable else { return false }
@@ -208,7 +218,7 @@ final class BatteryGuardState: ObservableObject {
         if reason != "background" {
             await refresh()
         }
-
+        if controlMode == .nativeOnly { return false }
         do {
             if probe.hasModernControl {
                 if reading.adapterConnected && reading.percent >= limit && !probe.chargingInhibited {
@@ -313,16 +323,18 @@ final class BatteryGuardState: ObservableObject {
         return (evaluate: guardEnabled && !daemonAutonomous, interval: daemonAutonomous ? 60 : 30)
     }
 
-    private func readProbe() async -> (probe: BatterySMCProbe, viaDaemon: Bool) {
+    /// Probe real solo si el daemon o el helper del bundle respondieron; `probe` nil
+    /// significa que no se pudo medir nada (el modo no entra en nativeOnly).
+    private func readProbe() async -> (probe: BatterySMCProbe?, viaDaemon: Bool) {
         if let raw = try? await runDaemonCommand(args: ["probe"]) {
             return (parseProbe(raw), true)
         }
-        guard let helperURL else { return (BatterySMCProbe(), false) }
+        guard let helperURL else { return (nil, false) }
         do {
             let raw = try await runShell(executable: helperURL.path, args: ["probe"])
             return (parseProbe(raw), false)
         } catch {
-            return (BatterySMCProbe(), false)
+            return (nil, false)
         }
     }
 
@@ -547,6 +559,8 @@ struct BatteryGuardView: View {
                         suppressNextStop = false
                         return
                     }
+                    // El apagado por entrar en nativeOnly ya lo resolvió refresh(): nada que resetear.
+                    guard state.controlMode != .nativeOnly else { return }
                     await state.stopGuard()
                 }
             }
@@ -726,9 +740,9 @@ struct BatteryGuardView: View {
         SystemPanel(title: "Estado", symbol: "waveform.path.ecg") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10)], spacing: 10) {
                 BatteryMetricCard(title: "Batería", value: state.reading.hasBattery ? "\(state.reading.percent)%" : "No data", detail: state.reading.chargingState, color: Theme.green, symbol: "battery.75percent")
-                BatteryMetricCard(title: "Control de carga", value: state.probe.chargeInhibit ? "OK" : "No", detail: state.probe.chargingInhibited ? "Carga pausada" : "Carga permitida", color: state.probe.chargeInhibit ? Theme.green : Theme.amber, symbol: "bolt.slash.fill")
+                chargeControlCard
                 BatteryMetricCard(title: "Descarga forzada", value: state.probe.forceDischarge ? "OK" : "No", detail: state.probe.forceDischarging ? "Activa" : "Apagada", color: state.probe.forceDischarge ? Theme.blue : Theme.textSecondary, symbol: "minus.plus.batteryblock.fill")
-                BatteryMetricCard(title: "Límite legacy", value: state.probe.bclm ? "\(state.probe.bclmValue)%" : "No aplica", detail: state.probe.bclm ? "Intel antiguo" : "Apple Silicon usa control SMC", color: state.probe.bclm ? Theme.green : Theme.textSecondary, symbol: "cpu.fill")
+                legacyLimitCard
             }
 
             Text(state.status)
@@ -742,7 +756,8 @@ struct BatteryGuardView: View {
 
 }
 
-private struct BatteryMetricCard: View {
+/// Card de métrica del panel Estado (la usan BatteryGuardView y sus tarjetas derivadas).
+struct BatteryMetricCard: View {
     let title: String
     let value: String
     let detail: String

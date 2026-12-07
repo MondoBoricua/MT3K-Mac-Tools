@@ -82,6 +82,46 @@ extension BatteryGuardView {
             return state.probe.hasModernControl || state.probe.bclm ? Theme.green : Theme.amber
         }
     }
+
+    /// Tarjeta "Control de carga" del panel Estado; en `nativeOnly` el control lo lleva macOS.
+    var chargeControlCard: BatteryMetricCard {
+        if state.controlMode == .nativeOnly {
+            return BatteryMetricCard(
+                title: "Control de carga",
+                value: "macOS",
+                detail: "Charge Limit nativo",
+                color: Theme.blue,
+                symbol: "bolt.slash.fill"
+            )
+        }
+        return BatteryMetricCard(
+            title: "Control de carga",
+            value: state.probe.chargeInhibit ? "OK" : "No",
+            detail: state.probe.chargingInhibited ? "Carga pausada" : "Carga permitida",
+            color: state.probe.chargeInhibit ? Theme.green : Theme.amber,
+            symbol: "bolt.slash.fill"
+        )
+    }
+
+    /// Tarjeta "Límite legacy" del panel Estado; en `nativeOnly` no aplica en este equipo.
+    var legacyLimitCard: BatteryMetricCard {
+        if state.controlMode == .nativeOnly {
+            return BatteryMetricCard(
+                title: "Límite legacy",
+                value: "No aplica",
+                detail: "No aplica en este equipo",
+                color: Theme.textSecondary,
+                symbol: "cpu.fill"
+            )
+        }
+        return BatteryMetricCard(
+            title: "Límite legacy",
+            value: state.probe.bclm ? "\(state.probe.bclmValue)%" : "No aplica",
+            detail: state.probe.bclm ? "Intel antiguo" : "Apple Silicon usa control SMC",
+            color: state.probe.bclm ? Theme.green : Theme.textSecondary,
+            symbol: "cpu.fill"
+        )
+    }
 }
 
 /// Card de acción del panel Battery (la usan BatteryGuardView y NativeChargeLimitSection).

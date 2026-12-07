@@ -143,4 +143,59 @@ struct NativeChargeLimitTests {
         #expect(legacy.evaluate)
         #expect(legacy.interval == 30)
     }
+
+    @Test("mode: sin probe real el modo es unavailable")
+    func modeWithoutProbeIsUnavailable() {
+        #expect(NativeChargeLimit.mode(hasGuardControl: false, nativeSupported: true, probeSucceeded: false) == .unavailable)
+        #expect(NativeChargeLimit.mode(hasGuardControl: false, nativeSupported: false, probeSucceeded: false) == .unavailable)
+        #expect(NativeChargeLimit.mode(hasGuardControl: true, nativeSupported: true, probeSucceeded: false) == .unavailable)
+    }
+
+    @Test("Parser: soclimit true (CFBoolean) no puentea a Int 1")
+    func boolSoclimitIsRejected() {
+        let objects: [Any] = ["$null", "manualChargeLimit", ["soclimit": true, "terminated": false]]
+        #expect(NativeChargeLimit.manualSocLimit(in: objects) == nil)
+    }
+
+    @Test("Parser: soclimit <true/> sobrevive el ida y vuelta del plist y se rechaza")
+    func boolSoclimitInPlistIsRejected() throws {
+        let objects: [Any] = ["$null", "manualChargeLimit", ["soclimit": true, "terminated": false]]
+        let policiesData = try PropertyListSerialization.data(fromPropertyList: ["$objects": objects], format: .binary, options: 0)
+        let data = try PropertyListSerialization.data(fromPropertyList: ["policies": policiesData], format: .binary, options: 0)
+        #expect(NativeChargeLimit.limit(fromChargingPreferences: data) == nil)
+    }
+
+    @Test("Parser: bordes de rango de soclimit")
+    func soclimitRangeEdges() {
+        #expect(NativeChargeLimit.limit(fromChargingPreferences: makePreferencesData(soclimit: 0, terminated: false)) == nil)
+        #expect(NativeChargeLimit.limit(fromChargingPreferences: makePreferencesData(soclimit: 101, terminated: false)) == nil)
+        #expect(NativeChargeLimit.limit(fromChargingPreferences: makePreferencesData(soclimit: 1, terminated: false)) == 1)
+        #expect(NativeChargeLimit.limit(fromChargingPreferences: makePreferencesData(soclimit: 100, terminated: false)) == 100)
+    }
+
+    @Test("Parser: terminated 1 (Int) cuenta como terminado; sin la clave se acepta")
+    func terminatedVariants() {
+        let terminatedAsInt: [Any] = ["manualChargeLimit", ["soclimit": 80, "terminated": 1]]
+        #expect(NativeChargeLimit.manualSocLimit(in: terminatedAsInt) == nil)
+        let withoutKey: [Any] = ["manualChargeLimit", ["soclimit": 80]]
+        #expect(NativeChargeLimit.manualSocLimit(in: withoutKey) == 80)
+    }
+
+    @Test("Parser: manual vigente junto a otra política vigente con otro límite → nil")
+    func mixedActivePoliciesReturnNil() {
+        let data = syntheticPoliciesData(root: [
+            SyntheticChargePolicy(reason: "manualChargeLimit", soclimit: 80, terminated: false),
+            SyntheticChargePolicy(reason: "optimizedCharging", soclimit: 90, terminated: false)
+        ])
+        #expect(NativeChargeLimit.limit(fromChargingPreferences: data) == nil)
+    }
+
+    @Test("nativeOnlyStatus: texto con límite y sin límite")
+    func nativeOnlyStatusTexts() {
+        let withLimit = NativeChargeLimit.nativeOnlyStatus(limit: 80)
+        #expect(withLimit.contains("80"))
+        let withoutLimit = NativeChargeLimit.nativeOnlyStatus(limit: nil)
+        #expect(!withoutLimit.isEmpty)
+        #expect(withoutLimit.contains("Charge Limit"))
+    }
 }
