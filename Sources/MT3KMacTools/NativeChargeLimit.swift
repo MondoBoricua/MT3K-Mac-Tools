@@ -66,9 +66,10 @@ enum NativeChargeLimit {
     /// Busca en `$objects` la política del límite manual vigente y devuelve su `soclimit`.
     /// Las referencias `reason: UID(n)` del keyed archive llegan como tipos CF opacos
     /// (CFKeyedArchiverUID) sin accessor público, así que se usa la regla: `$objects`
-    /// contiene el string `manualChargeLimit` y hay un dict vigente (`terminated` distinto
-    /// de true) con `soclimit` entero en 1...100. Si aparecen valores distintos de
-    /// `soclimit`, el resultado es ambiguo y devuelve nil.
+    /// contiene el string `manualChargeLimit` y hay un dict vigente con `soclimit`
+    /// entero en 1...100. Limitación documentada de no poder resolver `reason`:
+    /// dos políticas vigentes con límites distintos dan nil, y una manual terminada
+    /// junto a otra vigente reporta la vigente.
     static func manualSocLimit(in objects: [Any]) -> Int? {
         let strings = Set(objects.compactMap { $0 as? String })
         guard strings.contains(manualReason) else { return nil }
@@ -76,18 +77,31 @@ enum NativeChargeLimit {
         var candidates: Set<Int> = []
         for object in objects {
             guard let policy = object as? [String: Any],
-                  let soclimit = policy["soclimit"] as? Int,
-                  (1...100).contains(soclimit),
-                  policy["terminated"] as? Bool != true else { continue }
+                  let rawLimit = policy["soclimit"],
+                  // Un CFBoolean (`soclimit: true`) puentea a Int 1: se rechaza por tipo antes del cast.
+                  CFGetTypeID(rawLimit as CFTypeRef) != CFBooleanGetTypeID(),
+                  let soclimit = rawLimit as? Int,
+                  (1...100).contains(soclimit) else { continue }
+            if isTerminated(policy["terminated"]) { continue }
             candidates.insert(soclimit)
         }
         return candidates.count == 1 ? candidates.first : nil
     }
 
+    /// `terminated` cuenta como terminado si es true o el número 1; ausente o cualquier
+    /// otro valor se considera política vigente.
+    private static func isTerminated(_ raw: Any?) -> Bool {
+        guard let value = raw as? Int else { return false }
+        return value == 1
+    }
+
     // MARK: Modo de control y retención
 
     /// Con control del helper → Battery Guard; sin control y con Charge Limit nativo → nativeOnly.
-    static func mode(hasGuardControl: Bool, nativeSupported: Bool) -> ChargeControlMode {
+    /// Con `probeSucceeded` false el probe no se pudo leer (ni daemon ni helper): no se
+    /// midió nada, el modo es `unavailable` y la preferencia de Guard no se toca.
+    static func mode(hasGuardControl: Bool, nativeSupported: Bool, probeSucceeded: Bool = true) -> ChargeControlMode {
+        guard probeSucceeded else { return .unavailable }
         if hasGuardControl { return .guardAvailable }
         return nativeSupported ? .nativeOnly : .unavailable
     }

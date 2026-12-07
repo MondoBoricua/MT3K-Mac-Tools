@@ -269,17 +269,17 @@ struct MenuBarContent: View {
     private var batteryDetail: String {
         guard battery.reading.hasBattery else { return "Sin batería interna" }
         var parts = ["\(battery.reading.percent)%"]
-        if NativeChargeLimit.isHolding(
+        if battery.topUpActive {
+            parts.append("top-up a 100%")
+        } else if battery.probe.chargingInhibited {
+            parts.append("pausado por Guard (\(Int(batteryGuardLimit))%)")
+        } else if NativeChargeLimit.isHolding(
             percent: battery.reading.percent,
             onAC: battery.reading.adapterConnected,
             isCharging: battery.reading.chargingState == "charging" || battery.reading.chargingState == "finishing charge",
             limit: battery.nativeLimit
         ) {
             parts.append("carga limitada por macOS (\(battery.nativeLimit ?? 0)%)")
-        } else if battery.topUpActive {
-            parts.append("top-up a 100%")
-        } else if battery.probe.chargingInhibited {
-            parts.append("pausado por Guard (\(Int(batteryGuardLimit))%)")
         } else if battery.reading.chargingState.localizedCaseInsensitiveContains("charging")
                     && !battery.reading.chargingState.localizedCaseInsensitiveContains("discharging") {
             parts.append("cargando")
