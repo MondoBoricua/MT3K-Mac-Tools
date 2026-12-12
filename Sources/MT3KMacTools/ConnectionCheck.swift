@@ -130,8 +130,9 @@ struct ConnectionCheck: Sendable {
     }
 
     // La dirección se conoce después de la petición. Puede corresponder a un proxy.
-    static func rejectsPeer(_ remote: String?) -> Bool {
-        guard let remote else { return true }
+    static func rejectsPeer(_ remote: String?, failed: Bool) -> Bool {
+        // Sin par, un fallo cuenta como intento. Una respuesta exitosa exige verificarlo.
+        guard let remote else { return !failed }
         return !publicIP(remote.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
     }
 
@@ -171,7 +172,7 @@ struct ConnectionCheck: Sendable {
             }
             try Task.checkCancellation()
             let metric = delegate.metric
-            if rejectsPeer(metric?.remoteAddress) {
+            if rejectsPeer(metric?.remoteAddress, failed: failed) {
                 timings.append(Timing(failed: true))
                 return Self(interface: raw.flatMap(route), timings: timings, rejectedPeer: true)
             }

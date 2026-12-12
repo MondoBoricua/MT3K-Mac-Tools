@@ -179,7 +179,9 @@ extension DiagnosisRules {
         let check = busy && !leadingPrograms.isEmpty
             ? "Pausa o cierra lo que no necesites ahora de esa lista y repite."
             : "Repite la medición en un minuto y compara la carga y la CPU."
-        return Finding(kind: .load, level: busy && high >= sustained ? .high : .medium,
+        let level: Finding.Level = busy && high >= sustained ? .high : .medium
+        let contextOnly = window.target.mode == .mac && !busy
+        return Finding(kind: .load, level: contextOnly ? .info : level,
             observed: observed + " · CPU media \(window.cpuAverage)", against: caveat,
             check: busy ? coverageCheck ?? check : check, details: busy ? programLeaders : nil)
     }
