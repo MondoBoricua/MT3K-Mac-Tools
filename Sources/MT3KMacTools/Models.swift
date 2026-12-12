@@ -88,24 +88,13 @@ enum BrewOutdated {
         entries(fromJSON: data)?.count
     }
 
-    /// Corre un comando y devuelve SOLO su stdout. `runShell` une stdout y stderr
-    /// en el mismo pipe, así que un aviso de brew en stderr cortaba el JSON y el
-    /// chequeo entero fallaba; aquí stderr se ignora (el stream ya lo separa y
-    /// drena concurrentemente) y un exit != 0 devuelve nil.
+    /// El JSON se lee como bytes hasta EOF. Los avisos de brew van al dispositivo nulo.
     static func runStdout(executable: String, args: [String], extraEnv: [String: String] = [:]) async -> Data? {
-        var lines: [String] = []
-        do {
-            for try await line in runShellStream(executable: executable, args: args, extraEnv: extraEnv)
-            where !line.isError {
-                lines.append(line.text)
-            }
-        } catch {
-            return nil
-        }
-        guard !lines.isEmpty else { return nil }
-        // Las líneas se reúnen con \n: el JSON v2 de brew es pretty-printed y los
-        // saltos son whitespace válido para el decoder.
-        return Data(lines.joined(separator: "\n").utf8)
+        var env = ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1"]
+        env.merge(extraEnv) { _, new in new }
+        guard let data = try? await runShellData(executable: executable, args: args, extraEnv: env, mergeErrors: false),
+              !data.isEmpty else { return nil }
+        return data
     }
 
     /// `brew outdated --json --greedy`: una sola llamada, la misma política del

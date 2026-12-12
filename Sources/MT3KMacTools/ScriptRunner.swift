@@ -39,7 +39,13 @@ func resolveScript(_ name: String) throws -> URL {
 }
 
 func runShell(executable: String, args: [String], extraEnv: [String: String] = [:]) async throws -> String {
-    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
+    let bytes = try await runShellData(executable: executable, args: args, extraEnv: extraEnv, mergeErrors: true)
+    return String(data: bytes, encoding: .utf8) ?? ""
+}
+
+/// Conserva los bytes originales aunque el pipe divida una secuencia UTF-8.
+func runShellData(executable: String, args: [String], extraEnv: [String: String], mergeErrors: Bool) async throws -> Data {
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
         DispatchQueue.global(qos: .userInitiated).async {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: executable)
@@ -53,47 +59,56 @@ func runShell(executable: String, args: [String], extraEnv: [String: String] = [
 
             let pipe = Pipe()
             proc.standardOutput = pipe
-            proc.standardError = pipe
-
-            // CRÍTICO: drenar el pipe CONCURRENTEMENTE con waitUntilExit().
-            // El patrón sin reader concurrente (waitUntilExit → readDataToEndOfFile)
-            // se DEADLOCK cuando el child escribe > pipe buffer (~16-64 KB en macOS):
-            // el child bloquea en write(), nosotros en waitUntilExit, eternamente.
-            // Por eso `ps -e` y otros comandos largos devolvían "" silenciosamente.
-            final class DataBox: @unchecked Sendable { var bytes = Data() }
-            let box = DataBox()
-            let readerQueue = DispatchQueue(label: "shell-reader")
-            let readerGroup = DispatchGroup()
-            readerGroup.enter()
-            readerQueue.async {
-                while true {
-                    let chunk = pipe.fileHandleForReading.availableData
-                    if chunk.isEmpty { break }   // EOF cuando el child cierra el pipe
-                    box.bytes.append(chunk)
-                }
-                readerGroup.leave()
+            if mergeErrors {
+                proc.standardError = pipe
+            } else {
+                proc.standardError = FileHandle.nullDevice
             }
 
             do {
                 try proc.run()
-                proc.waitUntilExit()
-                readerGroup.wait()   // espera a que el reader drene el resto
-
-                let output = String(data: box.bytes, encoding: .utf8) ?? ""
-                if proc.terminationStatus == 0 {
-                    cont.resume(returning: output)
-                } else {
-                    cont.resume(throwing: NSError(
-                        domain: "Shell",
-                        code: Int(proc.terminationStatus),
-                        userInfo: [NSLocalizedDescriptionKey: output.isEmpty ? "exit \(proc.terminationStatus)" : output]
-                    ))
-                }
             } catch {
                 cont.resume(throwing: error)
+                return
+            }
+            let bytes = drainShellOutput(pipe, from: proc)
+            if proc.terminationStatus == 0 {
+                cont.resume(returning: bytes)
+            } else {
+                let output = String(data: bytes, encoding: .utf8) ?? ""
+                cont.resume(throwing: NSError(
+                    domain: "Shell",
+                    code: Int(proc.terminationStatus),
+                    userInfo: [NSLocalizedDescriptionKey: output.isEmpty ? "exit \(proc.terminationStatus)" : output]
+                ))
             }
         }
     }
+}
+
+private func drainShellOutput(_ pipe: Pipe, from proc: Process) -> Data {
+    // CRÍTICO: drenar el pipe CONCURRENTEMENTE con waitUntilExit().
+    // El patrón sin reader concurrente (waitUntilExit → readDataToEndOfFile)
+    // se DEADLOCK cuando el child escribe > pipe buffer (~16-64 KB en macOS):
+    // el child bloquea en write(), nosotros en waitUntilExit, eternamente.
+    // Por eso `ps -e` y otros comandos largos devolvían "" silenciosamente.
+    final class DataBox: @unchecked Sendable { var bytes = Data() }
+    let box = DataBox()
+    let readerQueue = DispatchQueue(label: "shell-reader")
+    let readerGroup = DispatchGroup()
+    readerGroup.enter()
+    readerQueue.async {
+        while true {
+            let chunk = pipe.fileHandleForReading.availableData
+            if chunk.isEmpty { break }   // EOF cuando el child cierra el pipe
+            box.bytes.append(chunk)
+        }
+        readerGroup.leave()
+    }
+
+    proc.waitUntilExit()
+    readerGroup.wait()
+    return box.bytes
 }
 
 func openInTerminal(scriptPath: String) throws {
