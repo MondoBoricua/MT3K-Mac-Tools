@@ -25,6 +25,36 @@ struct BatterySMCProbe {
     var hasModernControl: Bool { chargeInhibit }
 }
 
+/// Parser puro del probe del daemon y del helper (testeable sin AppKit). El helper
+/// SIEMPRE emite `chargeInhibit`/`forceDischarge`/`bclm` (MT3KBatteryHelper/main.swift):
+/// si falta uno la respuesta está vacía o truncada → nil ("sin probe"), nunca un
+/// struct por defecto que falsee "no soportado".
+enum BatteryProbeParser {
+    static let requiredKeys: Set<String> = ["chargeInhibit", "forceDischarge", "bclm"]
+
+    static func parse(_ raw: String) -> BatterySMCProbe? {
+        var probe = BatterySMCProbe()
+        var seen: Set<String> = []
+        for line in raw.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            seen.insert(parts[0])
+            switch parts[0] {
+            case "chargeInhibit": probe.chargeInhibit = value == "true"
+            case "forceDischarge": probe.forceDischarge = value == "true"
+            case "bclm": probe.bclm = value == "true"
+            case "chargingInhibited": probe.chargingInhibited = value == "true"
+            case "forceDischarging": probe.forceDischarging = value == "true"
+            case "bclmValue": probe.bclmValue = value
+            default: break
+            }
+        }
+        guard requiredKeys.isSubset(of: seen) else { return nil }
+        return probe
+    }
+}
+
 @MainActor
 final class BatteryGuardState: ObservableObject {
     private let daemonPath = "/Library/PrivilegedHelperTools/com.mt3k.mac-tools.battery-helper"
@@ -327,12 +357,13 @@ final class BatteryGuardState: ObservableObject {
     /// significa que no se pudo medir nada (el modo no entra en nativeOnly).
     private func readProbe() async -> (probe: BatterySMCProbe?, viaDaemon: Bool) {
         if let raw = try? await runDaemonCommand(args: ["probe"]) {
-            return (parseProbe(raw), true)
+            // Vacía/truncada → nil ("sin probe"): no entra en nativeOnly y no toca la preferencia.
+            return (BatteryProbeParser.parse(raw), true)
         }
         guard let helperURL else { return (nil, false) }
         do {
             let raw = try await runShell(executable: helperURL.path, args: ["probe"])
-            return (parseProbe(raw), false)
+            return (BatteryProbeParser.parse(raw), false)
         } catch {
             return (nil, false)
         }
@@ -430,25 +461,6 @@ final class BatteryGuardState: ObservableObject {
             result.chargingState = "idle"
         }
         return result
-    }
-
-    private func parseProbe(_ raw: String) -> BatterySMCProbe {
-        var probe = BatterySMCProbe()
-        for line in raw.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { continue }
-            let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-            switch parts[0] {
-            case "chargeInhibit": probe.chargeInhibit = value == "true"
-            case "forceDischarge": probe.forceDischarge = value == "true"
-            case "bclm": probe.bclm = value == "true"
-            case "chargingInhibited": probe.chargingInhibited = value == "true"
-            case "forceDischarging": probe.forceDischarging = value == "true"
-            case "bclmValue": probe.bclmValue = value
-            default: break
-            }
-        }
-        return probe
     }
 
     private func writeDaemonInstallScript() throws -> URL {
