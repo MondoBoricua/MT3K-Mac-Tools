@@ -34,7 +34,7 @@ struct DiagnosisTests {
     }
 
     @Test func occupiedIsContext() {
-        let result = DiagnosisRules(window { point($0, pressure: 2, occupied: 1.2) })
+        let result = DiagnosisRules(window { point($0, occupied: 1.2) })
         #expect(result.findings.map(\.kind) == [.occupied])
         #expect(result.findings.first?.level == .info)
         #expect(result.conclusion != nil)

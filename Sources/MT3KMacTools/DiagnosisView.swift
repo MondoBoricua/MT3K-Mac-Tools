@@ -30,15 +30,6 @@ struct DiagnosisView: View {
                 if let error = session.error {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.amber)
                 }
-                if let sample = session.deep {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Hilo principal · Experimental", systemImage: "waveform").font(.headline)
-                        Text(sample.summary)
-                        Text("Estimación por símbolos, independiente de la medición de 30 s. Puede incluir esperas no reconocidas.")
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                    .diagnosisCard()
-                }
                 if !session.running {
                     if let report = session.result {
                         DiagnosisResults(report: report, previous: session.previous,

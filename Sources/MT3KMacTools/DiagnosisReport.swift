@@ -26,11 +26,15 @@ extension DiagnosisWindow {
         return "CPU \(cpuAverage) · Presión elevada \(pressureCount)/\(valid.count) · Swap \(swapActivity) páginas"
     }
 
+    var familyCPU: [Double] {
+        valid.compactMap(\.processes).map { $0.reduce(0.0) { $0 + $1.cpu } }
+    }
+
     var appSummary: String? {
         guard target.mode == .app else { return nil }
         let samples = valid.compactMap(\.processes)
         guard let last = samples.last, !samples.isEmpty else { return "App sin lectura" }
-        let cpu = samples.map { $0.reduce(0.0) { $0 + $1.cpu } }
+        let cpu = familyCPU
         let threads = last.compactMap(\.threads)
         let count = threads.count == last.count ? String(threads.reduce(0, +)) : "sin lectura"
         return "App e hijos · CPU media \(DiagnosisRules.percent(cpu.reduce(0, +) / Double(cpu.count))) de un núcleo · "
@@ -52,12 +56,13 @@ extension ConnectionCheck {
 
 extension DiagnosisRules {
     // Lista permitida de campos. Ningún valor libre (nombres, URLs, interfaz o pilas) entra al archivo.
-    func markdown(previous: DiagnosisWindow? = nil, deep: DiagnosisSample? = nil) -> String {
+    func markdown(previous: DiagnosisWindow? = nil) -> String {
         var lines = ["# Diagnóstico · \(window.target.mode.rawValue)", "",
                      "\(window.valid.count) de 15 intervalos válidos", window.summary,
                      "Swap ocupado al final de la última lectura válida: \(window.swapUsed)",
                      "Swap en páginas: ↓ entradas, ↑ salidas. kernel_task no observado."]
-        if let app = window.appSummary { lines.append(app) }
+        if sampleOnly { lines = ["# Diagnóstico · Muestra profunda (10 s)"] }
+        if !sampleOnly, let app = window.appSummary { lines.append(app) }
         if let markSummary { lines.append(markSummary) }
         if let conclusion { lines.append(conclusion) }
         for finding in findings {
@@ -69,7 +74,8 @@ extension DiagnosisRules {
             lines += ["", "## Internet", "Errores: \(network.errors) de 5. Mediana / máximo y cantidad de lecturas."]
             lines += network.rows.map { "- \($0.0): \($0.1)" }
         }
-        if let deep { lines += ["", "## Muestra experimental independiente", deep.summary] }
+        if let deep, !findings.contains(where: { $0.kind == .sample }) { lines += ["", "## Muestra experimental independiente", deep.summary] }
+        if sampleOnly { return lines.joined(separator: "\n") + "\n" }
         lines += ["", "## CPU por proceso · porcentaje de un núcleo"]
         for (index, rank) in ranks.prefix(5).enumerated() {
             lines.append("- Proceso \(index + 1) · media \(Self.percent(rank.average)), pico \(Self.percent(rank.peak))")

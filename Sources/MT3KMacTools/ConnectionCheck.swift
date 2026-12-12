@@ -31,11 +31,16 @@ struct ConnectionCheck: Sendable {
     var errors: Int { timings.filter(\.failed).count }
     var tunnel: Bool { interface?.hasPrefix("utun") == true }
 
-    func summary(_ key: KeyPath<Timing, Double?>) -> String {
+    func statistics(_ key: KeyPath<Timing, Double?>) -> (median: Double, maximum: Double, count: Int)? {
         let values = timings.compactMap { $0[keyPath: key] }.sorted()
-        guard let last = values.last else { return "Sin lectura" }
+        guard let last = values.last else { return nil }
         let median = (values[(values.count - 1) / 2] + values[values.count / 2]) / 2
-        return String(format: "%.1f / %.1f ms · %d", median, last, values.count)
+        return (median, last, values.count)
+    }
+
+    func summary(_ key: KeyPath<Timing, Double?>) -> String {
+        guard let stats = statistics(key) else { return "Sin lectura" }
+        return String(format: "%.1f / %.1f ms · %d", stats.median, stats.maximum, stats.count)
     }
 
     static func route(_ text: String) -> String? {

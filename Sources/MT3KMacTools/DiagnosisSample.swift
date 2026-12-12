@@ -34,10 +34,8 @@ struct DiagnosisSample: Sendable {
     let weights: [Category: Int]
 
     var summary: String {
-        let percent = Int((100 * Double(busy) / Double(total)).rounded())
-        let top = weights.sorted {
-            $0.value == $1.value ? $0.key.rawValue < $1.key.rawValue : $0.value > $1.value
-        }.prefix(3).map {
+        let percent = Int(busyPercent.rounded())
+        let top = ordered.prefix(3).map {
             "\($0.key.rawValue) (\(Int((100 * Double($0.value) / Double(total)).rounded())) %)"
         }
         let result = "Mientras la usabas, el hilo principal estuvo ocupado el \(percent) % del tiempo."

@@ -8,7 +8,7 @@ private struct DiagnosisReading: Sendable {
     let rows: MetricReading<[DiagnosisProcess]>
     let swap: MetricReading<DiagnosisSwap>
     let occupied: MetricReading<Double>
-    let disk: MetricReading<Double>
+    let disk: MetricReading<SystemMetricsCollector.DiskSnapshot>
     let pressure: MetricReading<Int>
     let thermal: MetricReading<Int>
 
@@ -26,7 +26,7 @@ private struct DiagnosisReading: Sendable {
         return Self(time: time, ticks: ticks, rows: rows,
                     swap: MetricReading(DiagnosisSwap.parse(vm), "Faltan contadores de swap"),
                     occupied: MetricReading(swap.value?.used, swap.reason ?? "Swap"),
-                    disk: MetricReading(disk.value?.usedPercent, disk.reason ?? "Disco"),
+                    disk: disk,
                     pressure: pressure, thermal: MetricReading(thermal.value?.state, thermal.reason ?? "Estado térmico"))
     }
 
@@ -45,7 +45,17 @@ private struct DiagnosisReading: Sendable {
         if processes?.isEmpty != false { gaps.append("Proceso no observado") }
         return DiagnosisInterval(id: id, elapsed: seconds, cpu: cpu.map { $0.user + $0.sys },
                                  pressure: pressure.value, swap: delta, occupied: occupied.value,
-                                 thermal: thermal.value, disk: disk.value, processes: processes, missing: gaps)
+                                 thermal: thermal.value, disk: disk.value?.usedPercent, processes: processes,
+                                 freeGiB: disk.value?.free, missing: gaps)
+    }
+
+    func residents(root: DiagnosisProcess.ID?) -> [DiagnosisResident] {
+        guard let rows = rows.value else { return [] }
+        let members = root.map { DiagnosisProcess.family(rows, root: $0) }
+        return rows.compactMap { row in
+            guard members?.contains(row.id) != false else { return nil }
+            return DiagnosisResident(id: row.id, name: row.name, rss: row.rss)
+        }
     }
 
     private func usage(from base: Self, root: DiagnosisProcess.ID?, elapsed: Double) -> [DiagnosisProcess.Usage]? {
@@ -98,7 +108,6 @@ final class DiagnosisSession {
     private(set) var sampling = false
     private(set) var result: DiagnosisRules?
     private(set) var previous: DiagnosisWindow?
-    private(set) var deep: DiagnosisSample?
     private(set) var error: String?
     var running: Bool { task != nil }
 
@@ -125,7 +134,6 @@ final class DiagnosisSession {
         guard !running else { return }
         result = nil
         previous = nil
-        deep = nil
         error = nil
     }
 
@@ -182,7 +190,8 @@ final class DiagnosisSession {
         }
         let connection = try await network
         try Task.checkCancellation()
-        let window = DiagnosisWindow(target: target, intervals: points, marks: marks, network: connection)
+        let window = DiagnosisWindow(target: target, intervals: points, marks: marks, network: connection,
+                                     ramGiB: SystemInfo.physicalMemoryGB, lastResidents: last.residents(root: root))
         return await Task.detached(priority: .utility) { DiagnosisRules(window) }.value
     }
 
@@ -192,7 +201,6 @@ final class DiagnosisSession {
             return
         }
         error = nil
-        deep = nil
         sampling = true
         task = Task {
             defer {
@@ -205,7 +213,15 @@ final class DiagnosisSession {
                 let reading = try await DiagnosisProfiler.measure(pid: pid)
                 try Task.checkCancellation()
                 guard isSameApp(target) else { throw DiagnosisProfiler.Failure.incomplete }
-                deep = reading
+                let name = NSRunningApplication(processIdentifier: pid)?.localizedName
+                let prior = result?.window
+                let window = prior.flatMap { $0.target == target ? $0 : nil }
+                    ?? DiagnosisWindow(target: target, intervals: [], marks: [])
+                let report = await Task.detached(priority: .utility) {
+                    DiagnosisRules(window, deep: reading, appName: name)
+                }.value
+                try Task.checkCancellation()
+                result = report
             } catch {
                 if !Task.isCancelled {
                     self.error = "No se pudo leer el hilo principal. Puede que la app se cerrara o macOS denegara el acceso."
@@ -221,7 +237,7 @@ final class DiagnosisSession {
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try result.markdown(previous: previous, deep: deep).write(to: url, atomically: true, encoding: .utf8)
+            try result.markdown(previous: previous).write(to: url, atomically: true, encoding: .utf8)
         } catch {
             self.error = "No se pudo guardar el resumen. Elige otra carpeta."
         }
