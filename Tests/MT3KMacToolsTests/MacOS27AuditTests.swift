@@ -325,6 +325,64 @@ struct BrewStdoutTests {
         )
         #expect(data == nil)
     }
+}
+
+@Suite("Homebrew: estados sin verificar, vigente y último dato conocido")
+struct BrewUpdatesDisplayTests {
+    private func display(
+        count: Int, checkedAt: Date?, failed: Bool, age: TimeInterval = 60, ttl: TimeInterval = 15 * 60
+    ) -> BrewUpdatesDisplay {
+        BrewUpdatesDisplay.make(
+            count: count, checkedAt: checkedAt, lastCheckFailed: failed, ttl: ttl,
+            now: (checkedAt ?? Date()).addingTimeInterval(age)
+        )
+    }
+
+    @Test("Primer fallo sin éxito previo es failed, nunca «todo al día»")
+    func firstFailureIsFailedNotZero() {
+        #expect(display(count: 0, checkedAt: nil, failed: true) == .failed)
+    }
+
+    @Test("Antes de correr el primer chequeo el estado es pending")
+    func initialCheckIsPending() {
+        #expect(display(count: 0, checkedAt: nil, failed: false) == .pending)
+    }
+
+    @Test("Éxito vacío sí es un 0 real (current)")
+    func emptySuccessIsCurrentZero() {
+        #expect(display(count: 0, checkedAt: Date(), failed: false) == .current(count: 0))
+    }
+
+    @Test("Éxito con updates es current con el conteo")
+    func successfulCountIsCurrent() {
+        #expect(display(count: 5, checkedAt: Date(), failed: false) == .current(count: 5))
+    }
+
+    @Test("Fallo tras un éxito previo muestra el último dato conocido con edad")
+    func failureAfterSuccessIsStale() {
+        #expect(display(count: 5, checkedAt: Date(), failed: true, age: 120) == .stale(count: 5, ageMinutes: 2))
+        #expect(display(count: 0, checkedAt: Date(), failed: true) == .stale(count: 0, ageMinutes: 1))
+    }
+
+    @Test("Éxito viejo (fuera del TTL) también se muestra como último dato conocido")
+    func expiredSuccessIsStale() {
+        #expect(display(count: 3, checkedAt: Date(), failed: false, age: 20 * 60) == .stale(count: 3, ageMinutes: 20))
+        #expect(display(count: 3, checkedAt: Date(), failed: false, age: 5 * 60) == .current(count: 3))
+    }
+}
+
+@Suite("Homebrew: BrewState arranca sin verificar")
+struct BrewStateInitialTests {
+    @Test("El estado inicial de BrewState es pendiente, no «todo al día»")
+    @MainActor
+    func brewStateStartsPending() {
+        let state = BrewState()
+        #expect(state.outdatedCheckedAt == nil)
+        #expect(state.outdatedCheckFailed == false)
+        #expect(BrewUpdatesDisplay.make(
+            count: 0, checkedAt: state.outdatedCheckedAt,
+            lastCheckFailed: state.outdatedCheckFailed, now: Date()) == .pending)
+    }
 
     @Test("Casks viejos con \"token\" también se aceptan")
     func acceptsLegacyCaskToken() {

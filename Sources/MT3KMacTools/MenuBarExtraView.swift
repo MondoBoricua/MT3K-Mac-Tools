@@ -16,7 +16,7 @@ struct MenuBarContent: View {
             header
             Divider()
             ollamaRow
-            if bridge.brewOutdatedCount > 0 {
+            if bridge.brewOutdatedCount > 0 || bridge.brewOutdatedFailed {
                 brewRow
             }
             caffeineRow
@@ -207,9 +207,7 @@ struct MenuBarContent: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Homebrew").font(.caption.bold())
-                Text(bridge.brewOutdatedCount == 1
-                     ? "1 paquete con update"
-                     : "\(bridge.brewOutdatedCount) paquetes con update")
+                Text(brewSubtitle)
                     .font(.caption2).foregroundColor(.secondary)
             }
             Spacer()
@@ -220,6 +218,24 @@ struct MenuBarContent: View {
             .buttonStyle(.borderless)
             .help("Abrir MT3K Mac Tools para actualizar desde Apps")
         }
+    }
+
+    /// "1 paquete con update" en éxito; en fallo nunca "0": se muestra el último
+    /// dato conocido con su edad o "Sin verificar" si nunca hubo éxito.
+    private var brewSubtitle: String {
+        if bridge.brewOutdatedFailed {
+            if let checkedAt = bridge.brewOutdatedCheckedAt {
+                let minutes = max(0, Int(Date().timeIntervalSince(checkedAt) / 60))
+                let base = bridge.brewOutdatedCount == 1
+                    ? "Último dato conocido: 1 paquete"
+                    : "Último dato conocido: \(bridge.brewOutdatedCount) paquetes"
+                return "\(base) (hace \(minutes) min)"
+            }
+            return "Sin verificar: falló el chequeo de brew"
+        }
+        return bridge.brewOutdatedCount == 1
+             ? "1 paquete con update"
+             : "\(bridge.brewOutdatedCount) paquetes con update"
     }
 
     private var batteryRow: some View {

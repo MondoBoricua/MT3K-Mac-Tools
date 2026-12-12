@@ -156,7 +156,7 @@ struct AppsView: View {
         HStack(spacing: 14) {
             dashboardStat(title: "Catálogo", value: "\(Catalog.items.count)", symbol: "square.grid.2x2.fill", color: Theme.blue)
             dashboardStat(title: "Seleccionado", value: "\(selectedIDs.count)", symbol: "checklist", color: Theme.green)
-            dashboardStat(title: "Updates", value: "\(outdatedCatalogCount)", symbol: "arrow.down.circle.fill", color: Theme.orange)
+            dashboardStat(title: "Updates", value: updatesStatValue, symbol: "arrow.down.circle.fill", color: Theme.orange)
             dashboardStat(title: "Terminal", value: "\(Catalog.items.filter(\.requiresAdminInstall).count)", symbol: "apple.terminal.fill", color: Theme.amber)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -208,12 +208,12 @@ struct AppsView: View {
 
             if brew.brewInstalled {
                 HStack(spacing: 10) {
-                    Image(systemName: outdatedCatalogCount > 0 ? "arrow.down.circle.fill" : "checkmark.circle.fill")
-                        .foregroundColor(outdatedCatalogCount > 0 ? Theme.orange : Theme.green)
+                    Image(systemName: updatesDisplayIcon)
+                        .foregroundColor(updatesDisplayColor)
                         .font(.title3)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Updates de catálogo").bold()
-                        Text(outdatedCatalogCount > 0 ? "\(outdatedCatalogCount) items tienen update vía Homebrew" : "Todo lo detectado está al día")
+                        Text(updatesDisplayDetail)
                             .foregroundColor(Theme.textSecondary)
                             .font(.caption)
                     }
@@ -577,6 +577,58 @@ struct AppsView: View {
 
     private var outdatedCatalogCount: Int {
         Catalog.items.filter { brew.isOutdated($0.install) }.count
+    }
+
+    // MARK: Estado de updates (sin verificar / vigente / último dato conocido)
+
+    private var updatesDisplay: BrewUpdatesDisplay {
+        BrewUpdatesDisplay.make(
+            count: outdatedCatalogCount,
+            checkedAt: brew.outdatedCheckedAt,
+            lastCheckFailed: brew.outdatedCheckFailed,
+            now: Date()
+        )
+    }
+
+    private var updatesStatValue: String {
+        switch updatesDisplay {
+        case .pending, .failed: return "—"
+        case .current(let count), .stale(let count, _): return "\(count)"
+        }
+    }
+
+    private var updatesDisplayIcon: String {
+        switch updatesDisplay {
+        case .pending: return "questionmark.circle"
+        case .current(let count): return count > 0 ? "arrow.down.circle.fill" : "checkmark.circle.fill"
+        case .stale, .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var updatesDisplayColor: Color {
+        switch updatesDisplay {
+        case .pending: return Theme.textSecondary
+        case .current(let count): return count > 0 ? Theme.orange : Theme.green
+        case .stale: return Theme.amber
+        case .failed: return Theme.sevCritical
+        }
+    }
+
+    private var updatesDisplayDetail: String {
+        switch updatesDisplay {
+        case .pending:
+            return "Sin verificar: toca Re-verificar para buscar updates vía Homebrew."
+        case .current(let count):
+            return count > 0 ? "\(count) items tienen update vía Homebrew" : "Todo lo detectado está al día"
+        case .stale(let count, let ageMinutes):
+            let base = count > 0
+                ? "Último dato conocido: \(count) items con update"
+                : "Último dato conocido: todo al día"
+            let age = ageMinutes.map { " (hace \($0) min)" } ?? ""
+            return "\(base)\(age). El último re-chequeo falló."
+        case .failed:
+            return "No se pudo verificar Homebrew (falló brew outdated). Reintenta con Re-verificar."
+        }
     }
 
     private func filteredItems(in category: CatalogCategory) -> [CatalogItem] {

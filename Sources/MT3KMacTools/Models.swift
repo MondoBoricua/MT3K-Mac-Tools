@@ -116,6 +116,39 @@ enum BrewOutdated {
     }
 }
 
+/// Qué mostrar en la interfaz para el estado de updates de Homebrew (panel Apps
+/// y badge del menu bar). Puro y testeable: distingue "sin verificar", éxito y
+/// "último dato conocido"; un fallo jamás se presenta como 0 actualizaciones.
+enum BrewUpdatesDisplay: Equatable {
+    /// Todavía no corrió ningún chequeo exitoso y el último intento no falló.
+    case pending
+    /// Éxito vigente (dentro del TTL y sin fallo después): el conteo es real.
+    case current(count: Int)
+    /// Hubo éxito antes, pero el dato venció o el último intento falló:
+    /// la cifra es "último dato conocido", no un resultado fresco.
+    case stale(count: Int, ageMinutes: Int?)
+    /// Falló y nunca hubo un éxito previo: no hay cifra honesta que mostrar.
+    case failed
+
+    static let defaultTTL: TimeInterval = 15 * 60
+
+    static func make(
+        count: Int,
+        checkedAt: Date?,
+        lastCheckFailed: Bool,
+        ttl: TimeInterval = BrewUpdatesDisplay.defaultTTL,
+        now: Date
+    ) -> BrewUpdatesDisplay {
+        guard let checkedAt else { return lastCheckFailed ? .failed : .pending }
+        let age = now.timeIntervalSince(checkedAt)
+        let ageMinutes = age < 0 ? 0 : Int(age / 60)
+        if lastCheckFailed || age > ttl {
+            return .stale(count: count, ageMinutes: ageMinutes)
+        }
+        return .current(count: count)
+    }
+}
+
 // MARK: - Brew preflight state
 
 @MainActor
@@ -130,6 +163,10 @@ final class BrewState: ObservableObject {
     /// El último chequeo de `brew outdated` falló (o el JSON vino truncado):
     /// NO equivale a "0 actualizaciones"; el conteo anterior se conserva.
     @Published var outdatedCheckFailed: Bool = false
+    /// Fecha del último chequeo EXITOSO. Un fallo no la toca: así el TTL largo
+    /// sólo difiere re-chequeos tras un éxito y un fallo se puede reintentar en
+    /// el siguiente ciclo.
+    @Published private(set) var outdatedCheckedAt: Date?
     /// Nombres de los bundles en /Applications. Se lee una vez por refresh para que
     /// las filas del catálogo no consulten el disco en cada render.
     @Published var applications: Set<String> = []
@@ -169,8 +206,10 @@ final class BrewState: ObservableObject {
         if let outdated = await detectOutdated(brewPath: b) {
             outdatedPackages = outdated
             outdatedCheckFailed = false
+            outdatedCheckedAt = Date()
         } else {
-            // Fallo de brew o JSON truncado: se conserva el conteo anterior y se marca.
+            // Fallo de brew o JSON truncado: se conserva el conteo anterior y se
+            // marca. `outdatedCheckedAt` NO se toca, así el reintento no espera el TTL.
             outdatedCheckFailed = true
         }
     }

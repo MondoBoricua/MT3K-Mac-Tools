@@ -34,6 +34,9 @@ final class MenuBarBridge: ObservableObject {
     /// El último chequeo de `brew outdated` falló (o el JSON vino truncado):
     /// NO equivale a "0 actualizaciones"; el conteo anterior se conserva.
     @Published var brewOutdatedFailed: Bool = false
+    /// Fecha del último chequeo EXITOSO (nil = todavía no se verificó nada).
+    /// Publicada para que el popover pueda decir "hace N min" del último dato.
+    @Published private(set) var brewOutdatedCheckedAt: Date?
     @Published var gpuUsagePercent: Double = .nan
     @Published var gpuRendererPercent: Double = .nan
     @Published var gpuTilerPercent: Double = .nan
@@ -59,8 +62,7 @@ final class MenuBarBridge: ObservableObject {
     private var pollMode: PollMode = .full
     private let maxHistorySamples = 48
     private var brewCheckTask: Task<Void, Never>?
-    private var brewOutdatedCheckedAt: Date?
-    private let brewOutdatedTTL: TimeInterval = 15 * 60
+    private let brewOutdatedTTL: TimeInterval = BrewUpdatesDisplay.defaultTTL
     private var brewCheckInvalidated = false
     private var brewObserver: AnyCancellable?
 
@@ -354,6 +356,8 @@ final class MenuBarBridge: ObservableObject {
     // popover abra al instante y el badge aparezca cuando termine.
     private func scheduleBrewOutdatedCheck(force: Bool = false) {
         guard brewCheckTask == nil else { return }
+        // El TTL sólo difiere re-chequeos tras un ÉXITO (checkedAt se arma sólo
+        // con éxito): tras un fallo checkedAt queda nil y esto no corta nada.
         if !force, let checkedAt = brewOutdatedCheckedAt,
            Date().timeIntervalSince(checkedAt) < brewOutdatedTTL { return }
         brewCheckInvalidated = false
@@ -364,17 +368,24 @@ final class MenuBarBridge: ObservableObject {
                 if self.brewCheckInvalidated { self.scheduleBrewOutdatedCheck() }
             }
             let brew = "/opt/homebrew/bin/brew"
-            guard FileManager.default.isExecutableFile(atPath: brew) else { return }
+            guard FileManager.default.isExecutableFile(atPath: brew) else {
+                // Sin ejecutable no hay "0 actualizaciones": se marca el fallo y
+                // el próximo ciclo reintenta (el TTL no aplica: nunca hubo éxito).
+                self.brewOutdatedFailed = true
+                return
+            }
             // Una sola llamada --json --greedy (misma política que el panel Apps),
             // parseada por el contador compartido BrewOutdated y decodificando
             // SOLO stdout: un aviso de brew en stderr ya no invalida el JSON.
             let rawData = await BrewOutdated.fetchOutdatedJSON(brewPath: brew)
             guard !Task.isCancelled else { return }
             guard !self.brewCheckInvalidated else { return }
-            self.brewOutdatedCheckedAt = Date()
             if let count = rawData.flatMap({ BrewOutdated.count(fromJSON: $0) }) {
                 self.brewOutdatedCount = count
                 self.brewOutdatedFailed = false
+                // El TTL largo (15 min) sólo se arma tras un ÉXITO: un fallo deja
+                // checkedAt intacto y el siguiente refresh reintenta de inmediato.
+                self.brewOutdatedCheckedAt = Date()
             } else {
                 // Fallo de brew o JSON truncado: NO es "0 actualizaciones"; se
                 // conserva el conteo anterior y se marca el error.
