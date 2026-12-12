@@ -121,7 +121,7 @@ final class FlowState: ObservableObject {
         do {
             try await localTranscriber.preload(model: localModelVariant)
             localModelReady = true
-            localModelStatus = "Modelo local \(localModelVariant) listo."
+            localModelStatus = "Modelo local \(localTranscriber.effectiveModelName ?? localModelVariant) listo."
         } catch {
             localModelReady = false
             localModelStatus = "No se pudo cargar el modelo local: \(error.localizedDescription)"

@@ -149,3 +149,20 @@ struct BrewOutdatedTests {
         #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == 2)
     }
 }
+
+@Suite("Flow: nombre del modelo local efectivo")
+struct FlowEffectiveModelTests {
+    @Test("La carpeta descargada manda sobre el nombre pedido")
+    func folderNameWins() {
+        #expect(FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: "openai_whisper-base", requested: "large-v3_turbo") == "openai_whisper-base")
+    }
+
+    @Test("Sin carpeta conocida se muestra el nombre pedido")
+    func fallsBackToRequested() {
+        #expect(FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: nil, requested: "large-v3_turbo") == "large-v3_turbo")
+        #expect(FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: "", requested: "large-v3_turbo") == "large-v3_turbo")
+    }
+}

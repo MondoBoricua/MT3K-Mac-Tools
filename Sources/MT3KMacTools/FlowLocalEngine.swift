@@ -17,6 +17,19 @@ final class FlowLocalTranscriber {
     private var loadedModel: String?
     private var loadTask: Task<Void, Error>?
 
+    /// Name of the model that is ACTUALLY loaded (the downloaded folder, e.g.
+    /// "openai_whisper-large-v3_turbo"). When the requested variant is missing
+    /// and the fallback kicks in, WhisperKit picks its own recommended default,
+    /// which can differ from the requested name — the UI shows this one.
+    private(set) var effectiveModelName: String?
+
+    /// Pure resolver for the effective model name: the downloaded folder wins;
+    /// nil/empty falls back to the requested name (nothing else is known).
+    nonisolated static func resolveEffectiveModel(folderLastComponent: String?, requested: String) -> String {
+        guard let folderLastComponent, !folderLastComponent.isEmpty else { return requested }
+        return folderLastComponent
+    }
+
     enum TranscriberError: LocalizedError {
         case empty
         case notLoaded
@@ -48,6 +61,10 @@ final class FlowLocalTranscriber {
             }
             self?.pipe = kit
             self?.loadedModel = model
+            // Register the EFFECTIVE model (downloaded folder), not the requested
+            // one: with the fallback they can differ and the UI must say so.
+            self?.effectiveModelName = FlowLocalTranscriber.resolveEffectiveModel(
+                folderLastComponent: kit.modelFolder?.lastPathComponent, requested: model)
         }
         loadTask = task
         defer { loadTask = nil }
