@@ -26,3 +26,22 @@ struct DiagnosisLiveTests {
         #expect(session.previous == nil)
     }
 }
+
+@Suite("Lectores opcionales", .enabled(if: ProcessInfo.processInfo.environment["MT3K_TEST_READERS"] == "1"))
+struct DiagnosisReaderTests {
+    @Test func headRequests() async throws {
+        let url = try #require(ConnectionCheck.destination("https://apple.com"))
+        let reading = try #require(try await ConnectionCheck.run(url))
+        #expect(reading.timings.count == 5)
+        #expect(reading.errors == 0)
+        #expect(reading.timings.contains { $0.firstByte != nil })
+        #expect(reading.interface != nil)
+    }
+
+    @Test func ownProcess() async throws {
+        let sample = try await DiagnosisProfiler.measure(pid: ProcessInfo.processInfo.processIdentifier)
+        #expect(sample.total > 0)
+        #expect(sample.busy <= sample.total)
+        #expect(sample.weights.values.reduce(0, +) == sample.busy)
+    }
+}
