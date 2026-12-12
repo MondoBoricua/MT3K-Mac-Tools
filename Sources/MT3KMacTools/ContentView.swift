@@ -8,7 +8,7 @@ struct ContentView: View {
     @AppStorage("selectedPane") private var selection: Pane = .browsers
 
     enum Pane: String, Hashable, CaseIterable, Identifiable {
-        case browsers, apps, system, battery, flow, uninstaller, dev
+        case browsers, apps, system, diagnosis, battery, flow, uninstaller, dev
         var id: String { rawValue }
 
         var title: String {
@@ -16,6 +16,7 @@ struct ContentView: View {
             case .browsers: return "Browsers"
             case .apps: return "Apps"
             case .system: return "Sistema"
+            case .diagnosis: return "Diagnóstico"
             case .battery: return "Battery"
             case .flow: return "Flow"
             case .uninstaller: return "Desinstalar"
@@ -28,6 +29,7 @@ struct ContentView: View {
             case .browsers: return "safari"
             case .apps: return "square.grid.2x2.fill"
             case .system: return "gearshape.2.fill"
+            case .diagnosis: return "waveform.path.ecg"
             case .battery: return "battery.75percent"
             case .flow: return "mic.fill"
             case .uninstaller: return "trash.fill"
@@ -37,7 +39,7 @@ struct ContentView: View {
     }
 
     private let corePanes: [Pane] = [.browsers, .apps, .system]
-    private let utilityPanes: [Pane] = [.battery, .flow, .uninstaller]
+    private let utilityPanes: [Pane] = [.diagnosis, .battery, .flow, .uninstaller]
     private let devPanes: [Pane] = [.dev]
 
     var body: some View {
@@ -66,6 +68,7 @@ struct ContentView: View {
                 case .browsers: BrowsersView()
                 case .apps: AppsView()
                 case .system: SystemView()
+                case .diagnosis: DiagnosisView()
                 case .battery: BatteryGuardView()
                 case .flow: FlowView()
                 case .uninstaller: UninstallerView()
