@@ -54,42 +54,77 @@ enum UpdateVerification {
 /// El ZIP de distribución es un archivo ditto normal, sin enlaces ni ZIP64.
 /// Comprueba las rutas locales y centrales antes de permitir escrituras de ditto.
 enum UpdateArchive {
-    static func extract(_ zip: URL, into directory: URL) async throws -> URL {
+    static func extract(_ zip: URL, into directory: URL,
+                        limit: Int = UpdatePolicy.maximumExpandedBytes) async throws -> URL {
         let data = try Data(contentsOf: zip, options: .mappedIfSafe)
         try UpdatePolicy.checkSize(Int64(data.count))
         try preflight(data)
-        let args = ["-x", "-k", zip.path, directory.path]
-        guard (try? await runShell(executable: "/usr/bin/ditto", args: args)) != nil else { throw UpdateError.archive }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", zip.path, directory.path]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            throw UpdateError.archive
+        }
+        try await monitor(process, in: directory, limit: limit)
         return try rootApp(in: directory)
     }
 
-    private static func rootApp(in directory: URL) throws -> URL {
-        let files = FileManager.default
-        let entries = try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        guard entries.count == 1, let app = entries.first, app.pathExtension == "app",
-              try app.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
-              try app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
-            throw UpdateError.archive
+    // El tamaño del directorio central no limita lo que ditto puede escribir.
+    static func monitor(_ process: Process, in directory: URL, limit: Int) async throws {
+        do {
+            while process.isRunning {
+                try checkTree(directory, limit: limit)
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try checkTree(directory, limit: limit)
+            guard process.terminationStatus == 0 else { throw UpdateError.archive }
+        } catch {
+            if process.isRunning {
+                _ = kill(process.processIdentifier, SIGKILL)
+                process.waitUntilExit()
+            }
+            throw error
         }
-        var pending = [app]
+    }
+
+    static func rootApp(in directory: URL) throws -> URL {
+        let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let candidates = entries.filter { $0.lastPathComponent != "__MACOSX" }
+        guard candidates.count == 1, let app = candidates.first, app.pathExtension == "app",
+              try app.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw UpdateError.archive }
+        return app
+    }
+
+    static func checkTree(_ directory: URL, limit: Int) throws {
+        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey]
+        var pending = [directory]
+        var remaining = limit
         while let folder = pending.popLast() {
-            for url in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
-                let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
+            let entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
+            for url in entries {
+                let values = try url.resourceValues(forKeys: keys)
                 guard values.isSymbolicLink == false else { throw UpdateError.archive }
                 if values.isDirectory == true {
                     pending.append(url)
-                } else if values.isRegularFile != true {
-                    throw UpdateError.archive
+                } else {
+                    guard values.isRegularFile == true, let size = values.fileSize else { throw UpdateError.archive }
+                    guard size <= remaining else { throw UpdateError.expansion }
+                    remaining -= size
                 }
             }
         }
-        return app
     }
 
     // EOCD sin comentario, entradas de directorio central de 46 bytes y cabeceras locales de 30.
     static func preflight(_ data: Data) throws {
         let end = data.count - 22
-        guard end >= 0, data.number(end, 4) == 0x06054b50, data.number(end + 20) == 0 else {
+        guard end >= 0, data.number(0, 4) == 0x04034b50,
+              data.number(end, 4) == 0x06054b50, data.number(end + 20) == 0 else {
             throw UpdateError.archive
         }
         var offset = data.number(end + 16, 4)
@@ -100,7 +135,7 @@ enum UpdateArchive {
             let local = data.number(offset + 42, 4)
             let kind = data.number(offset + 40) & 0xf000
             expanded += data.number(offset + 24, 4)
-            guard expanded <= 1_000_000_000, [0, 0x4000, 0x8000].contains(kind),
+            guard expanded <= UpdatePolicy.maximumExpandedBytes, [0, 0x4000, 0x8000].contains(kind),
                   offset + 46 + length <= end, local + 30 + length <= end,
                   data.number(local, 4) == 0x04034b50, data.number(local + 26) == length,
                   data.number(local + 6) & 1 == 0,
