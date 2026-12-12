@@ -254,6 +254,29 @@ struct BrewOutdatedTests {
         #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == nil)
     }
 
+    @Test("Fila sin identificador invalida el chequeo completo, nunca cuenta 0")
+    func rejectsRowsWithoutIdentity() {
+        #expect(BrewOutdated.count(fromJSON: Data(#"{"formulae":[{}],"casks":[]}"#.utf8)) == nil)
+        #expect(BrewOutdated.count(fromJSON: Data(#"{"formulae":[],"casks":[{"name":""}]}"#.utf8)) == nil)
+        #expect(BrewOutdated.count(fromJSON: Data(#"{"formulae":[{}],"casks":[{"token":""}]}"#.utf8)) == nil)
+    }
+
+    @Test("Una fila válida junto a una inválida también invalida el conteo")
+    func rejectsValidRowNextToInvalidRow() {
+        let json = """
+        {"formulae":[{"name":"wget"},{"installed_versions":["1.0"]}],"casks":[]}
+        """
+        #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == nil)
+    }
+
+    @Test("Dos arreglos realmente vacíos siguen contando 0")
+    func keepsZeroForTrulyEmptyArrays() {
+        let json = """
+        {"formulae":[],"casks":[]}
+        """
+        #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == 0)
+    }
+
     @Test("Casks viejos con \"token\" también se aceptan")
     func acceptsLegacyCaskToken() {
         let json = """

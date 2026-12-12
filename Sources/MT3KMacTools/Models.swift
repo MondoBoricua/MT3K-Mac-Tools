@@ -57,26 +57,29 @@ enum BrewOutdated {
     }
 
     /// Parsea la salida de `brew outdated --json`. Devuelve nil si el JSON no es
-    /// válido o le faltan los dos arreglos (respuesta truncada o error de brew):
-    /// un fallo nunca se cuenta como "0 actualizaciones". Los duplicados se
-    /// eliminan por clave tipo + token.
+    /// válido, le faltan los dos arreglos o alguna fila viene SIN identificador
+    /// (respuesta truncada o corrupta): un fallo nunca se cuenta como
+    /// "0 actualizaciones". Los duplicados se eliminan por clave tipo + token.
     static func entries(fromJSON data: Data) -> [BrewOutdatedEntry]? {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               let formulae = payload.formulae,
               let casks = payload.casks else { return nil }
         var seen = Set<String>()
         var entries: [BrewOutdatedEntry] = []
-        func append(_ kind: BrewOutdatedEntry.Kind, _ row: Payload.Row) {
-            // Homebrew reciente usa "name" en ambos arreglos; "token" era la clave
-            // de los casks en versiones viejas del JSON v2.
-            let token = row.name ?? row.token ?? ""
-            guard !token.isEmpty else { return }
-            if seen.insert("\(kind.rawValue)/\(token)").inserted {
-                entries.append(BrewOutdatedEntry(kind: kind, token: token))
+        // Homebrew reciente usa "name" en ambos arreglos; "token" era la clave
+        // de los casks en versiones viejas del JSON v2.
+        for (kind, rows) in [(BrewOutdatedEntry.Kind.formula, formulae), (.cask, casks)] {
+            for row in rows {
+                guard let token = row.name ?? row.token, !token.isEmpty else {
+                    // Fila sin identidad: la respuesta está corrupta y el conteo
+                    // entero no se puede creer (jamás 0 por descarte de filas).
+                    return nil
+                }
+                if seen.insert("\(kind.rawValue)/\(token)").inserted {
+                    entries.append(BrewOutdatedEntry(kind: kind, token: token))
+                }
             }
         }
-        formulae.forEach { append(.formula, $0) }
-        casks.forEach { append(.cask, $0) }
         return entries
     }
 
