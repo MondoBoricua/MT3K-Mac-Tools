@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import AppKit
 
 struct DiagnosisResults: View {
     let report: DiagnosisRules
@@ -15,14 +16,8 @@ struct DiagnosisResults: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Resultados").font(.title3.bold())
-                Text("\(window.valid.count)/15 intervalos").foregroundStyle(Theme.textSecondary)
-                Spacer()
-                Button("Repetir y comparar", systemImage: "arrow.triangle.2.circlepath", action: repeatAction)
-                Button("Exportar resumen", systemImage: "square.and.arrow.up", action: save)
-                    .help("Guardar Markdown sin nombres, PID, rutas ni direcciones")
-            }
+            header
+            DiagnosisHeadlineView(headline: report.headline)
             if let summary = report.markSummary {
                 Label(summary, systemImage: "flag.fill").foregroundStyle(Theme.amber)
             }
@@ -31,19 +26,45 @@ struct DiagnosisResults: View {
                     .foregroundStyle(baseline == nil ? Theme.amber : .primary)
                     .diagnosisCard()
             }
-            if let conclusion = report.conclusion {
-                Label(conclusion, systemImage: "magnifyingglass").diagnosisCard()
-            }
             if let network = window.network {
                 DiagnosisNetworkResults(network: network, previous: baseline?.network)
             }
-            if let app = window.appSummary {
+            if !report.sampleOnly, let app = window.appSummary {
                 Text(app).font(.headline).monospacedDigit()
                 if let prior = baseline?.appSummary { Text("Antes · " + prior).foregroundStyle(Theme.textSecondary) }
             }
             ForEach(report.findings) { DiagnosisFindingView(finding: $0) }
-            series
-            processes
+            if let deep = report.deep, !report.findings.contains(where: { $0.kind == .sample }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Hilo principal · Muestra independiente de 10 s", systemImage: "waveform").font(.headline)
+                    Text(deep.summary)
+                    Text("Estimación por símbolos. Puede incluir esperas no reconocidas.")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .diagnosisCard()
+            }
+            if !report.sampleOnly {
+                series
+                processes
+                residentProcesses
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Resultados").font(.title3.bold())
+            if report.sampleOnly {
+                Text("Muestra de 10 s").foregroundStyle(Theme.textSecondary)
+            } else {
+                Text("\(window.valid.count)/15 intervalos").foregroundStyle(Theme.textSecondary)
+            }
+            Spacer()
+            if !report.sampleOnly {
+                Button("Repetir y comparar", systemImage: "arrow.triangle.2.circlepath", action: repeatAction)
+            }
+            Button("Exportar resumen", systemImage: "square.and.arrow.up", action: save)
+                .help("Guardar Markdown sin nombres, PID, rutas ni direcciones")
         }
     }
 
@@ -70,6 +91,23 @@ struct DiagnosisResults: View {
         .diagnosisCard()
     }
 
+    private var residentProcesses: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Memoria residente · Última lectura").font(.headline)
+            if report.residents.isEmpty { Text("Sin lectura") }
+            ForEach(report.residents) { row in
+                HStack {
+                    DiagnosisProcessLabel(id: row.id, name: row.name)
+                    Spacer()
+                    Text(StatsParsers.formatBytes(Double(row.rss) * 1024)).monospacedDigit()
+                }
+            }
+            Text("Hasta cinco procesos. Las cifras pueden incluir memoria compartida.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+        }
+        .diagnosisCard()
+    }
+
     private var processes: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Procesos · CPU en porcentaje de un núcleo").font(.headline)
@@ -85,7 +123,7 @@ struct DiagnosisResults: View {
                 .font(.caption.bold()).foregroundStyle(Theme.textSecondary)
                 ForEach(report.ranks.prefix(window.target.mode == .app ? report.ranks.count : 8)) { rank in
                     GridRow {
-                        Text(rank.name).lineLimit(1).truncationMode(.middle).help(rank.name)
+                        DiagnosisProcessLabel(id: rank.id, name: rank.name)
                         Text(DiagnosisRules.percent(rank.average))
                         Text(DiagnosisRules.percent(rank.peak))
                             .foregroundStyle(rank.peak > 80 ? Theme.amber : .primary)
@@ -103,28 +141,71 @@ struct DiagnosisResults: View {
     }
 }
 
-private struct DiagnosisFindingView: View {
-    let finding: DiagnosisFinding
+private struct DiagnosisProcessLabel: View {
+    let id: DiagnosisProcess.ID
+    let name: String
+    @State private var icon: NSImage?
 
-    private var tint: Color {
-        switch finding.level {
+    var body: some View {
+        HStack(spacing: 6) {
+            if let icon { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
+            Text(name).lineLimit(1).truncationMode(.middle).help(name)
+        }
+        .onAppear {
+            guard let app = NSRunningApplication(processIdentifier: id.pid),
+                  app.activationPolicy == .regular, app.executableURL?.lastPathComponent == name else { return }
+            icon = app.icon
+        }
+    }
+}
+
+private extension DiagnosisFinding.Level {
+    var tint: Color {
+        switch self {
         case .high: Theme.orange
         case .medium: Theme.amber
         case .info: Theme.blue
         }
     }
+}
+
+private struct DiagnosisHeadlineView: View {
+    let headline: DiagnosisHeadline
+
+    var body: some View {
+        let tint = headline.level.tint
+        VStack(alignment: .leading, spacing: 10) {
+            Label(headline.level.rawValue, systemImage: headline.level == .info ? "info.circle.fill" : "exclamationmark.circle.fill")
+                .font(.callout.bold()).foregroundStyle(tint)
+            Text(headline.text).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+            if let excluded = headline.excluded {
+                Text(excluded).foregroundStyle(Theme.textSecondary)
+            }
+            Text("**Qué probar primero:** \(headline.check)").fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.10), in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(tint.opacity(0.5), lineWidth: 1))
+    }
+}
+
+private struct DiagnosisFindingView: View {
+    let finding: DiagnosisFinding
+    private var tint: Color { finding.level.tint }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(finding.kind.rawValue).font(.headline)
-                if let process = finding.processName { Text(process).lineLimit(1).truncationMode(.middle) }
+                Text(finding.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                if finding.kind == .process, let process = finding.processName { Text(process).lineLimit(1).truncationMode(.middle) }
                 Spacer()
                 Text(finding.level.rawValue).font(.caption.bold()).foregroundStyle(tint)
                     .padding(.horizontal, 9).padding(.vertical, 4).background(tint.opacity(0.12), in: Capsule())
                     .fixedSize()
             }
             Text(finding.observed).monospacedDigit()
+            if let details = finding.details { Text(details).font(.callout.bold()).monospacedDigit() }
             Text("En contra · \(finding.against)").foregroundStyle(Theme.textSecondary)
             Label(finding.check, systemImage: "arrow.uturn.backward.circle").font(.callout)
         }
