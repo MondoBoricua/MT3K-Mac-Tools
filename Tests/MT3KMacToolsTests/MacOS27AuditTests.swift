@@ -71,6 +71,70 @@ struct BatteryProbeParserTests {
         #expect(BatteryProbeParser.parse(raw) == nil)
     }
 
+    @Test("Booleano cortado a media palabra (bclm=tru) no cuenta como probe válido")
+    func rejectsTruncatedValueInsideAField() {
+        let raw = """
+        chargeInhibit=false
+        forceDischarge=true
+        bclm=tru
+        """
+        #expect(BatteryProbeParser.parse(raw) == nil)
+    }
+
+    @Test("Campo obligatorio repetido con valores distintos no cuenta como probe válido")
+    func rejectsDuplicatedField() {
+        let raw = """
+        chargeInhibit=false
+        forceDischarge=true
+        bclm=true
+        bclm=false
+        """
+        #expect(BatteryProbeParser.parse(raw) == nil)
+    }
+
+    @Test("Booleano opcional truncado (chargingInhibited=tru) también rechaza la respuesta")
+    func rejectsTruncatedOptionalBoolean() {
+        let raw = """
+        chargeInhibit=true
+        forceDischarge=false
+        bclm=false
+        chargingInhibited=tru
+        """
+        #expect(BatteryProbeParser.parse(raw) == nil)
+    }
+
+    @Test("Con una respuesta truncada el modo es unavailable, nunca nativeOnly")
+    func truncatedResponseDecidesUnavailableMode() {
+        let truncated = """
+        chargeInhibit=false
+        forceDischarge=true
+        bclm=tru
+        """
+        let probe = BatteryProbeParser.parse(truncated)
+        // Sin probe válido no se midió nada: el modo no entra en nativeOnly y la
+        // preferencia batteryGuardEnabled no se borra.
+        #expect(probe == nil)
+        #expect(NativeChargeLimit.mode(
+            hasGuardControl: probe?.hasModernControl == true || probe?.bclm == true,
+            nativeSupported: true,
+            probeSucceeded: probe != nil) == .unavailable)
+    }
+
+    @Test("Respuestas válidas siguen decidiendo guardAvailable y nativeOnly")
+    func validResponsesKeepModeDecision() {
+        let withBclm = BatteryProbeParser.parse("chargeInhibit=false\nforceDischarge=true\nbclm=true")
+        #expect(NativeChargeLimit.mode(
+            hasGuardControl: withBclm?.hasModernControl == true || withBclm?.bclm == true,
+            nativeSupported: true,
+            probeSucceeded: withBclm != nil) == .guardAvailable)
+
+        let withoutControl = BatteryProbeParser.parse("chargeInhibit=false\nforceDischarge=true\nbclm=false")
+        #expect(NativeChargeLimit.mode(
+            hasGuardControl: withoutControl?.hasModernControl == true || withoutControl?.bclm == true,
+            nativeSupported: true,
+            probeSucceeded: withoutControl != nil) == .nativeOnly)
+    }
+
     @Test("Respuesta con control moderno mantiene hasModernControl")
     func parsesModernControl() {
         let raw = """

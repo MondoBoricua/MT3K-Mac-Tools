@@ -38,17 +38,36 @@ enum BatteryProbeParser {
         for line in raw.split(whereSeparator: \.isNewline) {
             let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2 else { continue }
+            let key = parts[0]
             let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-            seen.insert(parts[0])
-            switch parts[0] {
-            case "chargeInhibit": probe.chargeInhibit = value == "true"
-            case "forceDischarge": probe.forceDischarge = value == "true"
-            case "bclm": probe.bclm = value == "true"
-            case "chargingInhibited": probe.chargingInhibited = value == "true"
-            case "forceDischarging": probe.forceDischarging = value == "true"
-            case "bclmValue": probe.bclmValue = value
-            default: break
+            // Una clave reconocida dos veces (o un booleano cortado a media
+            // palabra) delata una lectura corrupta: se rechaza COMPLETA, porque
+            // registrarla como campo presente + falso activaría nativeOnly con
+            // una respuesta truncada.
+            guard !seen.contains(key) else { return nil }
+            switch key {
+            case "chargeInhibit":
+                guard let flag = Bool(value) else { return nil }
+                probe.chargeInhibit = flag
+            case "forceDischarge":
+                guard let flag = Bool(value) else { return nil }
+                probe.forceDischarge = flag
+            case "bclm":
+                guard let flag = Bool(value) else { return nil }
+                probe.bclm = flag
+            case "chargingInhibited":
+                guard let flag = Bool(value) else { return nil }
+                probe.chargingInhibited = flag
+            case "forceDischarging":
+                guard let flag = Bool(value) else { return nil }
+                probe.forceDischarging = flag
+            case "bclmValue":
+                probe.bclmValue = value
+            default:
+                // Clave desconocida (helper futuro): se ignora sin rastrear duplicados.
+                continue
             }
+            seen.insert(key)
         }
         guard requiredKeys.isSubset(of: seen) else { return nil }
         return probe
