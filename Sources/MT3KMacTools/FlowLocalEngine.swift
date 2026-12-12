@@ -110,6 +110,35 @@ final class FlowLocalTranscriber {
     }
 }
 
+/// Textos publicados del modelo local (puros, testeables sin WhisperKit). Una
+/// sola fuente para precarga y transcripción: el encabezado y el estado nunca
+/// muestran modelos distintos, y no afirman nada que no se haya medido.
+enum FlowLocalModelPresentation {
+    /// Encabezado del panel Provider local: no nombra un modelo sin confirmar;
+    /// con carga confirmada muestra el EFECTIVO (el fallback puede elegir otro).
+    static func header(effective: String?) -> String {
+        guard let effective, !effective.isEmpty else {
+            return "Flow transcribe local con WhisperKit y limpia con gemma3:1b. 100% offline. Se activa al elegir el provider Local."
+        }
+        return "Flow transcribe local con WhisperKit (\(effective)) y limpia con gemma3:1b. 100% offline. Se activa al elegir el provider Local."
+    }
+
+    /// Estado al elegir el provider Local SIN precarga: no dice «Preparando»
+    /// (nada se está cargando todavía).
+    static func idleStatus(effective: String?) -> String {
+        if let effective, !effective.isEmpty {
+            return "Modelo local \(effective) listo."
+        }
+        return "Modelo local sin descargar: se baja al primer dictado (~1.5 GB) o con «Descargar modelo»."
+    }
+
+    /// Tras una carga CONFIRMADA (pipeline cargado): el efectivo manda y limpia
+    /// cualquier mensaje anterior (error de un fallo total o «Preparando»).
+    static func statusAfterLoad(effective: String) -> String {
+        "Modelo local \(effective) listo."
+    }
+}
+
 /// Polishes raw transcription with a local LLM (default gemma3:1b via Ollama).
 /// Faithful port of DictaFlow's literal-editor prompt + preamble stripping.
 enum FlowTextCleaner {

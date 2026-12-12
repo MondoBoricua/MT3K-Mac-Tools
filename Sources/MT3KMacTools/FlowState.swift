@@ -32,6 +32,9 @@ final class FlowState: ObservableObject {
     @Published var cleanupModel = FlowTextCleaner.defaultModel
     @Published var localModelLoading = false
     @Published var localModelReady = false
+    /// Nombre del modelo EFECTIVAMENTE cargado (carpeta descargada). nil = no se
+    /// confirmó carga alguna: el encabezado no afirma ningún modelo concreto.
+    @Published private(set) var localEffectiveModel: String?
     @Published var fileTranscriptionBusy = false
     @Published var fileTranscriptionStatus = "Suelta aquí un audio o video, o elige un archivo."
 
@@ -113,6 +116,18 @@ final class FlowState: ObservableObject {
         return FlowLearnedDictionary.apply(to: text)
     }
 
+    /// Publica la carga confirmada del modelo desde UNA sola función (precarga y
+    /// transcripción): el nombre EFECTIVO manda y limpia mensajes viejos (error
+    /// de un fallo total anterior o «Preparando»).
+    private func publishLocalModelLoaded() {
+        let effective = FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: localTranscriber.effectiveModelName,
+            requested: localModelVariant)
+        localEffectiveModel = effective
+        localModelReady = true
+        localModelStatus = FlowLocalModelPresentation.statusAfterLoad(effective: effective)
+    }
+
     func preloadLocalModel() async {
         guard !localModelLoading else { return }
         localModelLoading = true
@@ -120,8 +135,7 @@ final class FlowState: ObservableObject {
         defer { localModelLoading = false }
         do {
             try await localTranscriber.preload(model: localModelVariant)
-            localModelReady = true
-            localModelStatus = "Modelo local \(localTranscriber.effectiveModelName ?? localModelVariant) listo."
+            publishLocalModelLoaded()
         } catch {
             localModelReady = false
             localModelStatus = "No se pudo cargar el modelo local: \(error.localizedDescription)"
@@ -139,7 +153,9 @@ final class FlowState: ObservableObject {
             language: whisperLanguageCode,
             translate: activeLanguage == .translateEnglish
         )
-        localModelReady = true
+        // Una transcripción directa confirma la carga también (p. ej. tras un
+        // fallo total de la precarga): el estado y el encabezado se actualizan.
+        publishLocalModelLoaded()
         return text
     }
 
@@ -673,7 +689,8 @@ final class FlowState: ObservableObject {
         case .local:
             status = "Provider local seleccionado."
             providerStatus = "Local: WhisperKit (CoreML) transcribe y gemma3:1b limpia el texto. 100% offline."
-            localModelStatus = "Preparando modelo local \(localModelVariant)… (la primera vez descarga ~1.5 GB)"
+            // Sin precarga nada se está cargando: no decir «Preparando».
+            localModelStatus = FlowLocalModelPresentation.idleStatus(effective: localEffectiveModel)
             if preload { Task { await preloadLocalModel() } }
         case .groq:
             status = "Provider Groq seleccionado."

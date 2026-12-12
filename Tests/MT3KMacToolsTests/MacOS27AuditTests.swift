@@ -645,3 +645,56 @@ struct FlowEffectiveModelTests {
             folderLastComponent: "", requested: "large-v3_turbo") == "large-v3_turbo")
     }
 }
+
+@Suite("Flow: presentación del modelo local en el panel")
+struct FlowLocalModelPresentationTests {
+    @Test("Éxito: encabezado y estado nombran el modelo cargado")
+    func successShowsEffectiveModel() {
+        let effective = FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: "openai_whisper-large-v3_turbo", requested: "large-v3_turbo")
+        let header = FlowLocalModelPresentation.header(effective: effective)
+        let status = FlowLocalModelPresentation.statusAfterLoad(effective: effective)
+        #expect(header.contains("openai_whisper-large-v3_turbo"))
+        #expect(status == "Modelo local openai_whisper-large-v3_turbo listo.")
+    }
+
+    @Test("Alternativa (fallback): el panel muestra el EFECTIVO, nunca el pedido")
+    func fallbackShowsEffectiveNotRequested() {
+        let effective = FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: "openai_whisper-base", requested: "large-v3_turbo")
+        let header = FlowLocalModelPresentation.header(effective: effective)
+        let status = FlowLocalModelPresentation.statusAfterLoad(effective: effective)
+        #expect(header.contains("openai_whisper-base"))
+        #expect(!header.contains("large-v3_turbo"))
+        #expect(status.contains("openai_whisper-base"))
+        #expect(!status.contains("large-v3_turbo"))
+    }
+
+    @Test("Fallo total: sin carga confirmada el encabezado no nombra ningún modelo")
+    func totalFailureMakesNoModelClaim() {
+        let header = FlowLocalModelPresentation.header(effective: nil)
+        #expect(!header.contains("large-v3_turbo"))
+        #expect(header.contains("WhisperKit"))
+        // Y el estado en reposo no dice «Preparando» si nada se está cargando.
+        let idle = FlowLocalModelPresentation.idleStatus(effective: nil)
+        #expect(!idle.contains("Preparando"))
+        #expect(idle.contains("sin descargar"))
+    }
+
+    @Test("Reintento exitoso: el estado «listo» sobrescribe el error anterior")
+    func successfulRetryOverwritesPreviousError() {
+        // Estado tras un fallo total: mensaje de error y sin modelo efectivo.
+        let previousStatus = "No se pudo cargar el modelo local: red caída"
+        // La carga confirmada posterior produce un estado limpio con el efectivo.
+        let retried = FlowLocalModelPresentation.statusAfterLoad(effective: "openai_whisper-base")
+        #expect(retried.contains("listo"))
+        #expect(!retried.contains("No se pudo"))
+        #expect(retried != previousStatus)
+    }
+
+    @Test("Con un modelo ya cargado el estado en reposo sigue siendo «listo»")
+    func idleStatusWithLoadedModelStaysReady() {
+        #expect(FlowLocalModelPresentation.idleStatus(effective: "openai_whisper-base")
+            == "Modelo local openai_whisper-base listo.")
+    }
+}

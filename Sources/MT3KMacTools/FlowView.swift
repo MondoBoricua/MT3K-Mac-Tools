@@ -299,7 +299,7 @@ struct FlowView: View {
         FlowPanel(title: "Provider local", symbol: "externaldrive.badge.person.crop") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text("Flow transcribe local con WhisperKit (\(flow.localModelVariant)) y limpia con gemma3:1b. 100% offline. Se activa al elegir el provider Local.")
+                    Text(FlowLocalModelPresentation.header(effective: flow.localEffectiveModel))
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                     Spacer()
