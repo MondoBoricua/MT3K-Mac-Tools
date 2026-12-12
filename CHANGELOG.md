@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### New
+- **Diagnóstico.** Mark a slowdown during a 30-second recording, compare two runs, and export a private Markdown summary. Optional checks profile one app’s main thread or time five HTTPS requests to a public site you choose.
 - **Flow: transcribe a file.** Drop an audio or video file on the Flow pane (or pick one) and the transcript lands in history and on the clipboard. Works with the Local, Groq and OpenAI providers; cloud uploads are limited to 25 MB of extracted audio.
 - **Flow: usage stats.** Words today, words in history, speaking speed and time saved compared with typing.
 - **Flow: searchable history.** Search past dictations, copy any of them, show more than the last eight and export everything as Markdown. The menu bar gets "Copiar último dictado".
@@ -13,6 +14,7 @@
 - **Flow: editable dictionary.** Add replacements by hand (names, brands, acronyms) and remove the ones you no longer want. Case-only fixes such as "github" → "GitHub" now apply.
 
 ### Fixes
+- Stats and menu bar meters now flag unavailable readings instead of reporting normal pressure, an idle CPU, or empty swap on a failed read.
 - Battery: when macOS already owns the charge limit (native Charge Limit on Apple silicon, macOS 26.4+) and the SMC charge keys no longer exist, the Battery Guard pane stops offering the helper and shows the macOS limit with a shortcut to System Settings, and the helper can be removed from the same pane. Where the SMC keys still work, Battery Guard behaves exactly as before.
 - Flow: a recording with no voice is discarded instead of being sent to the transcription provider, and the phrases Whisper invents over silence ("Subtítulos realizados por la comunidad de Amara.org", "Gracias por ver el video" on a near-silent clip) are no longer pasted.
 - Flow: OpenAI retires its file translation endpoint on 2027-02-26. The provider panel says so, and once it is gone "Translate" with OpenAI shows a clear message pointing to Groq or Local instead of a raw API error.

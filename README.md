@@ -51,6 +51,7 @@ Requires macOS 14 or later on Apple Silicon. See the [changelog](CHANGELOG.md) f
 
 ## What It Does
 
+- **Diagnóstico** compares two 30-second captures of CPU, memory pressure and swap activity. You can also sample an app’s main thread or time five HEAD requests to a public HTTPS destination, then export a redacted Markdown report.
 - Installs from a curated **172-item catalog** across Browsers, AI/Coding, Dev, Cybersecurity, Productivity, Design, Communication, Cloud, Utilities, and Media.
 - Detects what is already installed through **Homebrew** and `/Applications`.
 - Shows app states directly in the catalog:
