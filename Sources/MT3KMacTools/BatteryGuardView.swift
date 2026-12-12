@@ -84,6 +84,9 @@ final class BatteryGuardState: ObservableObject {
     @Published var busy = false
     @Published var reading = BatteryReading()
     @Published var probe = BatterySMCProbe()
+    /// El último refresh obtuvo un probe legible del daemon o del helper. Con
+    /// false NO se midió nada: el panel no puede afirmar nada sobre el hardware.
+    @Published private(set) var probeMeasured = false
     @Published var status = "Battery Guard listo."
     @Published var lastAction = "Sin acciones todavía."
     @Published var helperAvailable = false
@@ -128,6 +131,7 @@ final class BatteryGuardState: ObservableObject {
         reading = await battery
         let probeResult = await smcProbe
         probe = probeResult.probe ?? BatterySMCProbe()
+        probeMeasured = probeResult.probe != nil
         helperAvailable = helperURL != nil
         daemonInstalled = FileManager.default.isExecutableFile(atPath: daemonPath)
         daemonReachable = probeResult.viaDaemon
@@ -152,21 +156,47 @@ final class BatteryGuardState: ObservableObject {
            UserDefaults.standard.bool(forKey: "batteryGuardEnabled") {
             UserDefaults.standard.removeObject(forKey: "batteryGuardEnabled")
         }
-        if !reading.hasBattery {
-            status = "No se detectó batería interna."
-        } else if controlMode == .nativeOnly {
-            status = NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit)
-        } else if !helperAvailable {
-            status = "Helper SMC no encontrado en el bundle."
-        } else if !daemonReachable {
-            status = daemonInstalled ? "Helper permanente instalado, pero no responde. Reinstálalo." : "Instala el helper permanente para controlar SMC sin pedir password cada vez."
-        } else if probe.hasModernControl {
-            status = "Control SMC disponible para pausar/reanudar carga."
-        } else if probe.bclm {
-            status = "Control legacy Intel disponible vía BCLM."
-        } else {
-            status = "Este Mac no expone llaves SMC compatibles para control nativo."
+        status = Self.statusMessage(
+            hasBattery: reading.hasBattery,
+            controlMode: controlMode,
+            helperAvailable: helperAvailable,
+            daemonReachable: daemonReachable,
+            daemonInstalled: daemonInstalled,
+            probeMeasured: probeMeasured,
+            probe: probe,
+            nativeLimit: nativeLimit
+        )
+    }
+
+    /// El helper respondió pero el probe no se pudo leer (vacío o truncado): no
+    /// se midió nada, así que el estado NO afirma nada sobre las llaves SMC.
+    nonisolated static let unmeasuredProbeStatus =
+        "El helper no entregó un probe legible; no se pudo medir el control de carga. Reintenta con Refrescar."
+
+    /// Mensaje de estado del panel (puro, testeable). Un probe ausente se describe
+    /// como falta de medición, nunca como hardware incompatible.
+    nonisolated static func statusMessage(
+        hasBattery: Bool,
+        controlMode: ChargeControlMode,
+        helperAvailable: Bool,
+        daemonReachable: Bool,
+        daemonInstalled: Bool,
+        probeMeasured: Bool,
+        probe: BatterySMCProbe,
+        nativeLimit: Int?
+    ) -> String {
+        if !hasBattery { return "No se detectó batería interna." }
+        if controlMode == .nativeOnly { return NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit) }
+        if !helperAvailable { return "Helper SMC no encontrado en el bundle." }
+        if !daemonReachable {
+            return daemonInstalled
+                ? "Helper permanente instalado, pero no responde. Reinstálalo."
+                : "Instala el helper permanente para controlar SMC sin pedir password cada vez."
         }
+        if !probeMeasured { return unmeasuredProbeStatus }
+        if probe.hasModernControl { return "Control SMC disponible para pausar/reanudar carga." }
+        if probe.bclm { return "Control legacy Intel disponible vía BCLM." }
+        return "Este Mac no expone llaves SMC compatibles para control nativo."
     }
 
     func syncDaemonConfig(enabled: Bool, limit: Int, resume: Int) async {
@@ -290,6 +320,12 @@ final class BatteryGuardState: ObservableObject {
                 return true
             }
 
+            // «SMC no compatible» sólo se afirma con un probe MEDIDO; sin medición
+            // el mensaje es distinto (no se infiere capacidad de lo no leído).
+            guard probeMeasured else {
+                status = Self.unmeasuredProbeStatus
+                return false
+            }
             status = "SMC no compatible con control de carga en este equipo."
             return false
         } catch {

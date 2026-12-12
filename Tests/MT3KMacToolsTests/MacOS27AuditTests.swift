@@ -134,6 +134,55 @@ struct BatteryProbeParserTests {
             nativeSupported: true,
             probeSucceeded: withoutControl != nil) == .nativeOnly)
     }
+}
+
+@Suite("Batería: estado del panel con probe no medible")
+struct BatteryProbeStatusTests {
+    @Test("Con daemon accesible y respuesta vacía no se dice «no expone llaves SMC»")
+    func unmeasuredProbeIsNotIncompatibleHardware() {
+        let message = BatteryGuardState.statusMessage(
+            hasBattery: true,
+            controlMode: .unavailable,
+            helperAvailable: true,
+            daemonReachable: true,
+            daemonInstalled: true,
+            probeMeasured: false,
+            probe: BatterySMCProbe(),
+            nativeLimit: nil
+        )
+        #expect(message == BatteryGuardState.unmeasuredProbeStatus)
+        #expect(!message.contains("no expone llaves SMC"))
+    }
+
+    @Test("Probe medido sin control SMC sigue describiendo el hardware como incompatible")
+    func measuredWithoutControlKeepsHardwareMessage() {
+        let message = BatteryGuardState.statusMessage(
+            hasBattery: true,
+            controlMode: .unavailable,
+            helperAvailable: true,
+            daemonReachable: true,
+            daemonInstalled: true,
+            probeMeasured: true,
+            probe: BatterySMCProbe(),
+            nativeLimit: nil
+        )
+        #expect(message == "Este Mac no expone llaves SMC compatibles para control nativo.")
+    }
+
+    @Test("Helper que no responde sigue pidiendo reinstalación, no culpa del hardware")
+    func unreachableDaemonKeepsInstallMessage() {
+        let message = BatteryGuardState.statusMessage(
+            hasBattery: true,
+            controlMode: .unavailable,
+            helperAvailable: true,
+            daemonReachable: false,
+            daemonInstalled: true,
+            probeMeasured: false,
+            probe: BatterySMCProbe(),
+            nativeLimit: nil
+        )
+        #expect(message.contains("Reinstálalo"))
+    }
 
     @Test("Respuesta con control moderno mantiene hasModernControl")
     func parsesModernControl() {
