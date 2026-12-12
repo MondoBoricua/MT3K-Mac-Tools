@@ -591,9 +591,15 @@ final class FlowState: ObservableObject {
 
     private func paste(_ text: String, targetPID: pid_t?) {
         let pasteboard = NSPasteboard.general
+        // Cancel any pending restore from a previous dictation BEFORE touching the
+        // pasteboard, so a rapid second dictation isn't clobbered by its delayed restore.
+        pasteRestoreTask?.cancel()
+        pasteRestoreTask = nil
+
         let previous = pasteboard.string(forType: .string)
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        let writtenChangeCount = pasteboard.changeCount
 
         let source = CGEventSource(stateID: .hidSystemState)
         let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)
@@ -609,12 +615,14 @@ final class FlowState: ObservableObject {
         }
 
         if let previous {
-            // Cancel any pending restore so a rapid second dictation isn't clobbered
-            // by the previous invocation's delayed clipboard restore.
-            pasteRestoreTask?.cancel()
             pasteRestoreTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(900))
-                guard !Task.isCancelled else { return }
+                // Only restore if nobody copied anything in between: the pasteboard
+                // changeCount must still be the one from OUR write.
+                guard FlowClipboardRestore.shouldRestore(
+                    ourChangeCount: writtenChangeCount,
+                    currentChangeCount: pasteboard.changeCount,
+                    cancelled: Task.isCancelled) else { return }
                 pasteboard.clearContents()
                 pasteboard.setString(previous, forType: .string)
             }
@@ -770,6 +778,16 @@ final class FlowState: ObservableObject {
         try script.write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         try openInTerminal(scriptPath: url.path)
+    }
+}
+
+/// Pure decision for FlowState.paste's delayed clipboard restore: the previous
+/// clipboard content is only restored if nobody else wrote to the pasteboard
+/// since our write (our changeCount still matches) and the wait wasn't
+/// cancelled by a newer dictation. Keeps the race testable without AppKit.
+enum FlowClipboardRestore {
+    static func shouldRestore(ourChangeCount: Int, currentChangeCount: Int, cancelled: Bool) -> Bool {
+        !cancelled && ourChangeCount > 0 && currentChangeCount == ourChangeCount
     }
 }
 
