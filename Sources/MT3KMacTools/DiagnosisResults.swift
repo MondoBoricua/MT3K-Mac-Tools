@@ -293,7 +293,7 @@ private struct DiagnosisNetworkResults: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Internet · \(network.errors) errores de 5", systemImage: "network").font(.headline)
+                Label("Internet · \(network.errors) errores de \(network.timings.count)", systemImage: "network").font(.headline)
                 Spacer()
                 Text("Ruta por defecto · \(network.interface ?? "Sin lectura")")
             }

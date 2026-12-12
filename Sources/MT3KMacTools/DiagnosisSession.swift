@@ -152,8 +152,8 @@ final class DiagnosisSession {
                 result = report
             } catch is CancellationError {
                 return
-            } catch is ConnectionCheck.Failure {
-                if !Task.isCancelled { self.error = "Destino privado o sin resolución pública. Comprueba la dirección." }
+            } catch let failure as ConnectionCheck.Failure {
+                if !Task.isCancelled { self.error = failure.message }
             } catch {
                 if !Task.isCancelled { self.error = "La app ya no está disponible. Actualiza la lista y vuelve a elegirla." }
             }

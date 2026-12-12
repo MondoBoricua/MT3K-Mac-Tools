@@ -71,7 +71,7 @@ extension DiagnosisRules {
         }
         if let previous { lines += ["", "## Comparación", window.comparison(previous)] }
         if let network = window.network {
-            lines += ["", "## Internet", "Errores: \(network.errors) de 5. Mediana / máximo y cantidad de lecturas."]
+            lines += ["", "## Internet", "Errores: \(network.errors) de \(network.timings.count). Mediana / máximo y cantidad de lecturas."]
             lines += network.rows.map { "- \($0.0): \($0.1)" }
         }
         if let deep, !findings.contains(where: { $0.kind == .sample }) { lines += ["", "## Muestra experimental independiente", deep.summary] }

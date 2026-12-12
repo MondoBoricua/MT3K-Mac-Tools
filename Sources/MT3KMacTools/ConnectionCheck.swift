@@ -28,6 +28,7 @@ struct ConnectionCheck: Sendable {
 
     let interface: String?
     let timings: [Timing]
+    var rejectedPeer = false
     var errors: Int { timings.filter(\.failed).count }
     var tunnel: Bool { interface?.hasPrefix("utun") == true }
 
@@ -98,11 +99,11 @@ struct ConnectionCheck: Sendable {
     }
 
     // Rechazar también respuestas mixtas y destinos que resuelvan a la red local.
-    private static func resolvesPublicly(_ url: URL) async -> Bool {
-        guard let host = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) else { return false }
-        return await Task.detached(priority: .utility) {
+    private static func requirePublicResolution(_ url: URL) async throws {
+        guard let host = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) else { throw Failure.privateDestination }
+        try await Task.detached(priority: .utility) {
             var list: UnsafeMutablePointer<addrinfo>?
-            guard getaddrinfo(host, nil, nil, &list) == 0, let first = list else { return false }
+            guard getaddrinfo(host, nil, nil, &list) == 0, let first = list else { throw Failure.unresolved }
             defer { freeaddrinfo(first) }
             var node = list
             while let info = node?.pointee {
@@ -110,18 +111,33 @@ struct ConnectionCheck: Sendable {
                 guard getnameinfo(info.ai_addr, info.ai_addrlen, &buffer, socklen_t(buffer.count),
                                   nil, 0, NI_NUMERICHOST) == 0,
                       publicIP(String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
-                else { return false }
+                else { throw Failure.privateDestination }
                 node = info.ai_next
             }
-            return true
         }.value
     }
 
-    enum Failure: Error { case privateOrUnresolved }
+    enum Failure: Error {
+        case privateDestination
+        case unresolved
+
+        var message: String {
+            switch self {
+            case .privateDestination: "Destino no público. Elige otra dirección HTTPS."
+            case .unresolved: "No se pudo resolver el destino. Revisa la conexión y la dirección."
+            }
+        }
+    }
+
+    // La dirección se conoce después de la petición. Puede corresponder a un proxy.
+    static func rejectsPeer(_ remote: String?) -> Bool {
+        guard let remote else { return false }
+        return !publicIP(remote.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+    }
 
     static func run(_ url: URL?) async throws -> Self? {
         guard let url else { return nil }
-        guard destination(url.absoluteString) == url else { throw Failure.privateOrUnresolved }
+        guard destination(url.absoluteString) == url else { throw Failure.privateDestination }
         let raw = try? await runShell(executable: "/sbin/route", args: ["-n", "get", "default"])
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -135,17 +151,29 @@ struct ConnectionCheck: Sendable {
         request.httpMethod = "HEAD"
         for index in 0..<5 {
             if index > 0 { try await Task.sleep(for: .seconds(1)) }
-            guard await resolvesPublicly(url) else { throw Failure.privateOrUnresolved }
+            try Task.checkCancellation()
+            try await requirePublicResolution(url)
             try Task.checkCancellation()
             let delegate = RequestMetrics()
+            let failed: Bool
             do {
-                let (_, response) = try await session.data(for: request, delegate: delegate)
+                let (_, response) = try await withTaskCancellationHandler {
+                    try await session.data(for: request, delegate: delegate)
+                } onCancel: {
+                    session.invalidateAndCancel()
+                }
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                timings.append(Timing(delegate.metric, failed: !(200..<400).contains(code)))
+                failed = !(200..<400).contains(code)
             } catch {
-                try Task.checkCancellation()
-                timings.append(Timing(delegate.metric, failed: true))
+                failed = true
             }
+            try Task.checkCancellation()
+            let metric = delegate.metric
+            if rejectsPeer(metric?.remoteAddress) {
+                timings.append(Timing(failed: true))
+                return Self(interface: raw.flatMap(route), timings: timings, rejectedPeer: true)
+            }
+            timings.append(Timing(metric, failed: failed))
         }
         return Self(interface: raw.flatMap(route), timings: timings)
     }
