@@ -4,7 +4,7 @@ import AppKit
 struct DiagnosisView: View {
     @State private var session = DiagnosisSession()
     @State private var mode = DiagnosisMode.mac
-    @State private var apps: [NSRunningApplication] = []
+    @State private var apps: [DiagnosisApp] = []
     @State private var selected: Int32?
     @State private var destination = "https://" + ConnectionCheck.presets[0]
     @State private var custom = ""
@@ -14,9 +14,7 @@ struct DiagnosisView: View {
         case .mac:
             return DiagnosisTarget(mode: mode)
         case .app:
-            guard let app = apps.first(where: { $0.processIdentifier == selected }),
-                  let launch = app.launchDate else { return nil }
-            return DiagnosisTarget(mode: mode, pid: selected, launch: launch)
+            return apps.first { $0.id == selected }?.target
         case .internet:
             guard let url = ConnectionCheck.destination(destination.isEmpty ? custom : destination) else { return nil }
             return DiagnosisTarget(mode: mode, url: url)
@@ -44,37 +42,42 @@ struct DiagnosisView: View {
         }
         .onAppear(perform: autostart)
         .onDisappear { session.cancel() }
-        .onChange(of: mode) {
-            session.clear()
-            if mode == .app && !session.running { refreshApps() }
-        }
-        .onChange(of: selected) { session.clear() }
         .onChange(of: destination) { session.clear() }
         .onChange(of: custom) { session.clear() }
     }
 
     private func autostart() {
         guard let request = session.takeAutostart() else { return }
-        var sample = false
         switch request {
         case .system:
             mode = .mac
+            session.start(.init(mode: .mac))
         case .internet:
             mode = .internet
-            destination = "https://" + ConnectionCheck.presets[0]
+            let preset = "https://" + ConnectionCheck.presets[0]
+            destination = preset
+            if let url = ConnectionCheck.destination(preset) { session.start(.init(mode: .internet, url: url)) }
         case .app(let bundle, let deep):
             mode = .app
+            session.queueApp(.init(bundle: bundle, sample: deep))
             refreshApps()
-            guard let app = apps.first(where: { $0.bundleIdentifier == bundle }) else { return }
-            selected = app.processIdentifier
-            sample = deep
         }
-        guard let target else { return }
-        if sample {
-            session.profile(target)
-        } else {
-            session.start(target)
-        }
+    }
+
+    // Solo los cambios manuales deben limpiar resultados o errores de inicio.
+    private var modeSelection: Binding<DiagnosisMode> {
+        Binding(get: { mode }, set: { value in
+            session.clear()
+            mode = value
+            if value == .app { refreshApps() }
+        })
+    }
+
+    private var appSelection: Binding<Int32?> {
+        Binding(get: { selected }, set: { value in
+            session.clear()
+            selected = value
+        })
     }
 
     private var controls: some View {
@@ -96,7 +99,7 @@ struct DiagnosisView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                Picker("Qué medir", selection: $mode) {
+                Picker("Qué medir", selection: modeSelection) {
                     ForEach(DiagnosisMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
@@ -110,25 +113,31 @@ struct DiagnosisView: View {
     }
 
     private func refreshApps() {
-        apps = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && !$0.isTerminated && $0.launchDate != nil
-        }.sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
-        if !apps.contains(where: { $0.processIdentifier == selected }) { selected = nil }
+        let prior = target
+        let pending = session.pendingApp
+        let list = DiagnosisApp.running(including: pending?.bundle)
+        apps = list
+        if pending != nil {
+            selected = session.startQueuedApp(in: list)
+        } else if prior == nil || !list.contains(where: { $0.target == prior }) {
+            selected = nil
+            session.clear()
+        }
     }
 
     private var appSelector: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Picker("Aplicación", selection: $selected) {
+                Picker("Aplicación", selection: appSelection) {
                     Text("Elige una app abierta").tag(Int32?.none)
-                    ForEach(apps, id: \.processIdentifier) { app in
+                    ForEach(apps) { app in
                         HStack {
                             if let icon = app.icon {
                                 Image(nsImage: icon).resizable().frame(width: 16, height: 16)
                             }
-                            Text(app.localizedName ?? "App").lineLimit(1)
+                            Text(app.name).lineLimit(1)
                         }
-                        .tag(Optional(app.processIdentifier))
+                        .tag(Optional(app.id))
                     }
                 }
                 .labelsHidden()

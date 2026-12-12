@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import MT3KMacTools
@@ -94,5 +95,42 @@ struct DiagnosisDelayedStartTests {
         let gaps = Set(report.window.intervals.flatMap(\.missing))
         FileHandle.standardOutput.write(Data("valid=\(count) gaps=\(gaps.sorted())\n".utf8))
         #expect(count >= 8)
+    }
+}
+
+@Suite("Arranque de Finder", .enabled(if: ProcessInfo.processInfo.environment["MT3K_TEST_FINDER"] == "1"))
+struct DiagnosisFinderTests {
+    @Test @MainActor func finderAutostart() async throws {
+        let session = DiagnosisSession()
+        let request = try #require(session.takeAutostart())
+        guard case .app("com.apple.finder", let sample) = request else {
+            Issue.record("Usa app:com.apple.finder o sample:com.apple.finder")
+            return
+        }
+        #expect(session.takeAutostart() == nil)
+        session.queueApp(.init(bundle: "com.apple.finder", sample: sample))
+        let list = DiagnosisApp.running(including: session.pendingApp?.bundle)
+        let selected = try #require(session.startQueuedApp(in: list))
+        let app = try #require(list.first { $0.id == selected })
+        #expect(app.bundle == "com.apple.finder")
+        #expect(session.pendingApp == nil)
+        #expect(session.running)
+        #expect(session.sampling == sample)
+        let start = "bundle=\(app.bundle ?? "") selected=\(selected) running=\(session.running) sample=\(session.sampling)"
+        FileHandle.standardOutput.write(Data((start + "\n").utf8))
+        defer { session.cancel() }
+        for _ in 0..<95 where session.running {
+            try await Task.sleep(for: .seconds(1))
+        }
+        #expect(session.error == nil)
+        let report = try #require(session.result)
+        #expect(report.window.target == app.target)
+        if sample {
+            #expect((report.deep?.total ?? 0) > 0)
+        } else {
+            #expect(report.window.valid.count >= DiagnosisRules.minimumValid)
+        }
+        let result = "valid=\(report.window.valid.count) deepSamples=\(report.deep?.total ?? 0)"
+        FileHandle.standardOutput.write(Data((result + "\n").utf8))
     }
 }

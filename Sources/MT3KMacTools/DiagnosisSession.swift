@@ -159,6 +159,8 @@ enum DiagnosisAutostart: Equatable, Sendable {
 @MainActor @Observable
 final class DiagnosisSession {
     private static var didAutostart = false
+    private(set) var pendingApp: DiagnosisAppRequest?
+
     private var task: Task<Void, Never>?
     private var started = ContinuousClock.now
     private(set) var marks: [Double] = []
@@ -169,6 +171,26 @@ final class DiagnosisSession {
     private(set) var previous: DiagnosisWindow?
     private(set) var error: String?
     var running: Bool { task != nil }
+
+    func queueApp(_ request: DiagnosisAppRequest) {
+        pendingApp = request
+    }
+
+    func startQueuedApp(in apps: [DiagnosisApp]?) -> Int32? {
+        guard let pendingApp else { return nil }
+        switch pendingApp.resolve(in: apps) {
+        case .pending:
+            return nil
+        case .error(let message):
+            self.pendingApp = nil
+            error = message
+            return nil
+        case .start(let target, let sample):
+            self.pendingApp = nil
+            if sample { profile(target) } else { start(target) }
+            return target.pid
+        }
+    }
 
     func takeAutostart() -> DiagnosisAutostart? {
         guard !Self.didAutostart,
@@ -228,7 +250,7 @@ final class DiagnosisSession {
     private func isSameApp(_ target: DiagnosisTarget) -> Bool {
         guard let pid = target.pid, let app = NSRunningApplication(processIdentifier: pid),
               !app.isTerminated, let launch = target.launch else { return false }
-        return app.launchDate == launch
+        return app.launchDate == launch || DiagnosisApp.startTime(pid: pid) == launch
     }
 
     private func measure(_ target: DiagnosisTarget, stream: AsyncStream<DiagnosisReading>) async throws -> DiagnosisRules {
