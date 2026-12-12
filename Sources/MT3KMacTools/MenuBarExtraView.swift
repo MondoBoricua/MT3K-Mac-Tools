@@ -7,6 +7,7 @@ struct MenuBarContent: View {
     @EnvironmentObject var loginItem: LoginItemState
     @EnvironmentObject var battery: BatteryGuardState
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("selectedPane") private var selection: ContentView.Pane = .browsers
     @AppStorage("batteryGuardEnabled") private var batteryGuardEnabled = false
     @AppStorage("batteryGuardLimit") private var batteryGuardLimit = 80.0
     @AppStorage("batteryGuardResumeBelow") private var batteryGuardResumeBelow = 75.0
@@ -216,6 +217,16 @@ struct MenuBarContent: View {
                     .font(.caption2).foregroundColor(.secondary)
             }
             Spacer()
+            Button {
+                selection = .diagnosis
+                NSApp.activate()
+                openWindow(id: "main")
+            } label: {
+                Label("¿Por qué va lenta?", systemImage: "waveform.path.ecg")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+
             Button(action: openMainWindow) {
                 Image(systemName: "arrow.up.circle")
                     .font(.caption)
