@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3 — 2026-12-12
 
 ### New
 - **Diagnóstico: "¿Por qué va lenta?"** A new pane (also in the menu bar popover) records about 30 seconds of the whole Mac, one app or an internet destination and explains what it saw in plain words: up to three findings with the evidence, what speaks against each one and a reversible thing to try. It keeps working when the Mac is saturated, groups processes by program ("node ×122"), separates swap in use from swap activity, and tells you when most of the work comes from short-lived processes. "Una app" can also sample the app's main thread for 10 seconds while you reproduce the lag (experimental) and say what kept it busy. "Internet" times five HTTPS requests to a public site you choose and notes when traffic leaves through a VPN tunnel. Mark the moment you notice the slowdown, repeat and compare two runs, and export a Markdown summary without process names, paths or addresses. Nothing runs in the background and the app never quits processes or changes settings.
