@@ -3,77 +3,6 @@ import Darwin
 import Foundation
 import SwiftUI
 
-struct BatteryReading {
-    var percent: Int = 0
-    var chargingState: String = "unknown"
-    var powerSource: String = "unknown"
-    var hasBattery = false
-
-    var adapterConnected: Bool {
-        powerSource.localizedCaseInsensitiveContains("AC")
-    }
-}
-
-struct BatterySMCProbe {
-    var chargeInhibit = false
-    var forceDischarge = false
-    var bclm = false
-    var chargingInhibited = false
-    var forceDischarging = false
-    var bclmValue: String = "unavailable"
-
-    var hasModernControl: Bool { chargeInhibit }
-}
-
-/// Parser puro del probe del daemon y del helper (testeable sin AppKit). El helper
-/// SIEMPRE emite `chargeInhibit`/`forceDischarge`/`bclm` (MT3KBatteryHelper/main.swift):
-/// si falta uno la respuesta está vacía o truncada → nil ("sin probe"), nunca un
-/// struct por defecto que falsee "no soportado".
-enum BatteryProbeParser {
-    static let requiredKeys: Set<String> = ["chargeInhibit", "forceDischarge", "bclm"]
-
-    static func parse(_ raw: String) -> BatterySMCProbe? {
-        var probe = BatterySMCProbe()
-        var seen: Set<String> = []
-        for line in raw.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { continue }
-            let key = parts[0]
-            let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-            // Una clave reconocida dos veces (o un booleano cortado a media
-            // palabra) delata una lectura corrupta: se rechaza COMPLETA, porque
-            // registrarla como campo presente + falso activaría nativeOnly con
-            // una respuesta truncada.
-            guard !seen.contains(key) else { return nil }
-            switch key {
-            case "chargeInhibit":
-                guard let flag = Bool(value) else { return nil }
-                probe.chargeInhibit = flag
-            case "forceDischarge":
-                guard let flag = Bool(value) else { return nil }
-                probe.forceDischarge = flag
-            case "bclm":
-                guard let flag = Bool(value) else { return nil }
-                probe.bclm = flag
-            case "chargingInhibited":
-                guard let flag = Bool(value) else { return nil }
-                probe.chargingInhibited = flag
-            case "forceDischarging":
-                guard let flag = Bool(value) else { return nil }
-                probe.forceDischarging = flag
-            case "bclmValue":
-                probe.bclmValue = value
-            default:
-                // Clave desconocida (helper futuro): se ignora sin rastrear duplicados.
-                continue
-            }
-            seen.insert(key)
-        }
-        guard requiredKeys.isSubset(of: seen) else { return nil }
-        return probe
-    }
-}
-
 @MainActor
 final class BatteryGuardState: ObservableObject {
     private let daemonPath = "/Library/PrivilegedHelperTools/com.mt3k.mac-tools.battery-helper"
@@ -87,6 +16,7 @@ final class BatteryGuardState: ObservableObject {
     /// El último refresh obtuvo un probe legible del daemon o del helper. Con
     /// false NO se midió nada: el panel no puede afirmar nada sobre el hardware.
     @Published private(set) var probeMeasured = false
+    var probeUnavailableText: String? { probeMeasured ? nil : "Sin lectura" }
     @Published var status = "Battery Guard listo."
     @Published var lastAction = "Sin acciones todavía."
     @Published var helperAvailable = false
@@ -714,7 +644,7 @@ struct BatteryGuardView: View {
                     .disabled(state.busy || !state.helperAvailable || !state.reading.hasBattery)
 
                     HStack {
-                        BadgePill(text: controlBadgeText, color: controlBadgeColor)
+                        BadgePill(text: state.probeUnavailableText ?? controlBadgeText, color: controlBadgeColor)
                         BadgePill(text: state.daemonReachable ? "Helper activo" : "Helper requerido", color: state.daemonReachable ? Theme.green : Theme.amber)
                     }
                 }
@@ -803,13 +733,24 @@ struct BatteryGuardView: View {
         }
     }
 
+    private func missingProbeCard(_ title: String, symbol: String, value: String) -> BatteryMetricCard {
+        BatteryMetricCard(title: title, value: value, detail: "Sin datos del helper",
+                          color: Theme.textSecondary, symbol: symbol)
+    }
+
     private var statePanel: some View {
         SystemPanel(title: "Estado", symbol: "waveform.path.ecg") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10)], spacing: 10) {
                 BatteryMetricCard(title: "Batería", value: state.reading.hasBattery ? "\(state.reading.percent)%" : "No data", detail: state.reading.chargingState, color: Theme.green, symbol: "battery.75percent")
-                chargeControlCard
-                BatteryMetricCard(title: "Descarga forzada", value: state.probe.forceDischarge ? "OK" : "No", detail: state.probe.forceDischarging ? "Activa" : "Apagada", color: state.probe.forceDischarge ? Theme.blue : Theme.textSecondary, symbol: "minus.plus.batteryblock.fill")
-                legacyLimitCard
+                if let unknown = state.probeUnavailableText {
+                    missingProbeCard("Control de carga", symbol: "bolt.slash.fill", value: unknown)
+                    missingProbeCard("Descarga forzada", symbol: "minus.plus.batteryblock.fill", value: unknown)
+                    missingProbeCard("Límite legacy", symbol: "cpu.fill", value: unknown)
+                } else {
+                    chargeControlCard
+                    BatteryMetricCard(title: "Descarga forzada", value: state.probe.forceDischarge ? "OK" : "No", detail: state.probe.forceDischarging ? "Activa" : "Apagada", color: state.probe.forceDischarge ? Theme.blue : Theme.textSecondary, symbol: "minus.plus.batteryblock.fill")
+                    legacyLimitCard
+                }
             }
 
             Text(state.status)
