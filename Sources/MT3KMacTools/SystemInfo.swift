@@ -1,6 +1,22 @@
 import Foundation
 import Darwin
 
+/// El menú antiguo consume Double. El valor negativo se reserva para ese adaptador.
+@dynamicMemberLookup
+struct MetricReading<Value: Sendable>: Sendable {
+    let value: Value?
+    let reason: String?
+
+    init(_ value: Value?, _ failure: String) {
+        self.value = value
+        self.reason = value == nil ? failure : nil
+    }
+
+    subscript(dynamicMember key: KeyPath<Value, Double>) -> Double {
+        value?[keyPath: key] ?? -1
+    }
+}
+
 enum SystemInfo {
     static var physicalMemoryGB: Double {
         Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
@@ -29,25 +45,38 @@ enum SystemInfo {
     }
 
     static var thermalLevel: (state: Int, label: String) {
+        thermalReading.value ?? (-1, "Sin lectura")
+    }
+
+    static var thermalReading: MetricReading<(state: Int, label: String)> {
+        MetricReading(thermalValue, "Estado térmico desconocido")
+    }
+
+    private static var thermalValue: (state: Int, label: String)? {
         switch ProcessInfo.processInfo.thermalState {
         case .nominal: return (0, "Nominal")
         case .fair: return (1, "Fair")
         case .serious: return (2, "Serious")
         case .critical: return (3, "Critical")
-        @unknown default: return (0, "Nominal")
+        @unknown default: return nil
         }
     }
 
     static var memoryPressure: (label: String, color: String) {
-        var value: Int32 = 1
-        var size = MemoryLayout<Int32>.size
-        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0 else {
-            return ("Normal", "green")
-        }
-        switch value {
+        switch pressureReading.value {
+        case 1: return ("Normal", "green")
         case 2: return ("Warning", "orange")
         case 4: return ("Critical", "red")
-        default: return ("Normal", "green")
+        default: return ("Sin lectura", "gray")
         }
+    }
+
+    static var pressureReading: MetricReading<Int> {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0 else {
+            return MetricReading(nil, "No se pudo leer la presión de memoria")
+        }
+        return MetricReading([1, 2, 4].contains(value) ? Int(value) : nil, "Nivel de presión desconocido")
     }
 }

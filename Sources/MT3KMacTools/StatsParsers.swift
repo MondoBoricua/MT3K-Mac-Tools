@@ -40,6 +40,10 @@ enum StatsParsers {
                   let rss = Int(parts[2]), rss >= 0 else { return nil }
             return (parts[0], (parts[3] as NSString).lastPathComponent, cpu, Double(rss) * 1024)
         }
+        return processTable(rows: rows, limit: limit)
+    }
+
+    static func processTable(rows: [(pid: String, name: String, cpu: Double, bytes: Double)], limit: Int) -> ProcessTable {
         let count = max(0, limit)
         let cpu = rows.sorted { $0.cpu > $1.cpu }.prefix(count).map {
             ProcessSample(id: "\($0.pid)-\($0.name)", pid: $0.pid, name: $0.name,
@@ -62,14 +66,18 @@ enum StatsParsers {
     /// Exige la key exacta "CycleCount": el substring aparece también en
     /// "DesignCycleCount9C" (~1000), que antes sobreescribía el valor real.
     static func cycleCount(fromIoreg raw: String) -> Int {
+        measuredCycles(raw) ?? 0
+    }
+
+    static func measuredCycles(_ raw: String) -> Int? {
         // La key también aparece embebida en la línea "BatteryData" = {...}; sólo vale
         // la línea cuya key propia es CycleCount.
         for line in raw.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("\"CycleCount\"") else { continue }
-            return Int(trimmed.filter { $0.isNumber }) ?? 0
+            return Int(trimmed.filter { $0.isNumber })
         }
-        return 0
+        return nil
     }
 
     /// Estado de carga desde `pmset -g batt`. "not charging" (pausado por un límite) y
@@ -148,7 +156,8 @@ enum StatsParsers {
             guard cols.count >= 4,
                   let totalKB = Double(cols[1]),
                   let usedKB = Double(cols[2]),
-                  let freeKB = Double(cols[3]) else { continue }
+                  let freeKB = Double(cols[3]), totalKB.isFinite, totalKB > 0,
+                  usedKB.isFinite, usedKB >= 0, freeKB.isFinite, freeKB >= 0, usedKB + freeKB > 0 else { continue }
             return (
                 freeGB: freeKB / 1_048_576.0,
                 totalGB: totalKB / 1_048_576.0,

@@ -43,6 +43,7 @@ struct CompactMetricMenuLabel: View {
             guard bridge.diskTotalGB > 0 else { return "--%" }
             return "\(Int(bridge.diskUsedPercent.rounded()))%"
         case .cpu:
+            guard bridge.cpuTotal >= 0 else { return "--%" }
             return "\(Int(bridge.cpuTotal.rounded()))%"
         case .gpu:
             guard !bridge.gpuUsagePercent.isNaN else { return "--%" }
@@ -146,8 +147,27 @@ struct CompactMetricMenuContent: View {
     @EnvironmentObject var bridge: MenuBarBridge
     let metric: CompactMenuMetric
 
-    @ViewBuilder
+    private var missing: Bool {
+        switch metric {
+        case .ram: bridge.ramTotalGB < 0
+        case .cpu: bridge.cpuTotal < 0
+        case .disk: bridge.diskTotalGB < 0
+        case .gpu: false
+        }
+    }
+
     var body: some View {
+        if missing {
+            Text("\(metric.title) · Sin lectura")
+                .padding()
+                .task { await bridge.refreshMetric(metric) }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch metric {
         case .ram:
             RAMMetricPopover()
@@ -197,7 +217,7 @@ private struct RAMMetricPopover: View {
                 .swatch("Wired:", formatGB(bridge.ramWiredGB), Theme.amber),
                 .swatch("Compressed:", formatGB(bridge.ramCompressedGB), Theme.accent),
                 .swatch("Free:", formatGB(bridge.ramFreeGB), Color.secondary.opacity(0.6)),
-                .plain("Swap:", bridge.swapUsedGB <= 0 ? "Zero KB" : formatGB(bridge.swapUsedGB))
+                .plain("Swap:", bridge.swapUsedGB < 0 ? "Sin lectura" : formatGB(bridge.swapUsedGB))
             ])
             ProcessList(title: "Top processes", samples: bridge.topRAM)
         }
@@ -221,7 +241,7 @@ private struct CPUMetricPopover: View {
                     ],
                     size: 96
                 )
-                MiniGauge(value: min(100, bridge.loadAvg1 * 10), title: String(format: "%.2f", bridge.loadAvg1), color: Theme.blue)
+                MiniGauge(value: max(0, min(100, bridge.loadAvg1 * 10)), title: load(bridge.loadAvg1), color: Theme.blue)
             }
             SectionTitle("Usage history")
             HistoryArea(values: bridge.cpuHistory, color: Theme.blue, height: 78)
@@ -234,13 +254,17 @@ private struct CPUMetricPopover: View {
             ])
             SectionTitle("Average load")
             MetricRows(rows: [
-                .plain("1 minute:", String(format: "%.2f", bridge.loadAvg1)),
-                .plain("5 minutes:", String(format: "%.2f", bridge.loadAvg5)),
-                .plain("15 minutes:", String(format: "%.2f", bridge.loadAvg15))
+                .plain("1 minute:", load(bridge.loadAvg1)),
+                .plain("5 minutes:", load(bridge.loadAvg5)),
+                .plain("15 minutes:", load(bridge.loadAvg15))
             ])
             ProcessList(title: "Top processes", samples: bridge.topCPU)
         }
         .task { await bridge.refreshMetric(.cpu) }
+    }
+
+    private func load(_ value: Double) -> String {
+        value < 0 ? "Sin lectura" : String(format: "%.2f", value)
     }
 
     private var tempText: String {
@@ -294,7 +318,7 @@ private struct GPUMetricPopover: View {
             )
             SectionTitle("Details")
             MetricRows(rows: [
-                .plain("Usage:", bridge.gpuUsagePercent.isNaN ? "No data" : String(format: "%.0f%%", bridge.gpuUsagePercent)),
+                .plain("Usage:", bridge.gpuUsagePercent.isNaN ? "Sin lectura" : String(format: "%.0f%%", bridge.gpuUsagePercent)),
                 .swatch("Renderer:", bridge.gpuRendererPercent.isNaN ? "—" : String(format: "%.0f%%", bridge.gpuRendererPercent), Theme.blue),
                 .swatch("Tiler:", bridge.gpuTilerPercent.isNaN ? "—" : String(format: "%.0f%%", bridge.gpuTilerPercent), Theme.amber),
                 .plain("Memory:", bridge.gpuMemoryGB <= 0 ? "—" : formatGB(bridge.gpuMemoryGB))

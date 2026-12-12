@@ -6,7 +6,11 @@ import Darwin
 final class SystemMetricsCollector {
     static let shared = SystemMetricsCollector()
 
-    struct CPUSnapshot: Sendable { let user: Double; let sys: Double; let idle: Double }
+    struct CPUSnapshot: Sendable {
+        let user: Double
+        let sys: Double
+        let idle: Double
+    }
     struct RAMSnapshot: Sendable {
         let used: Double
         let total: Double
@@ -15,9 +19,20 @@ final class SystemMetricsCollector {
         let compressed: Double
         let free: Double
     }
-    struct SwapSnapshot: Sendable { let used: Double; let total: Double }
-    struct DiskSnapshot: Sendable { let free: Double; let total: Double; let usedPercent: Double }
-    struct LoadSnapshot: Sendable { let l1: Double; let l5: Double; let l15: Double }
+    struct SwapSnapshot: Sendable {
+        let used: Double
+        let total: Double
+    }
+    struct DiskSnapshot: Sendable {
+        let free: Double
+        let total: Double
+        let usedPercent: Double
+    }
+    struct LoadSnapshot: Sendable {
+        let l1: Double
+        let l5: Double
+        let l15: Double
+    }
 
     @MainActor
     final class MetricCache<Value: Sendable> {
@@ -40,39 +55,45 @@ final class SystemMetricsCollector {
         }
     }
 
-    private let cpuCache = MetricCache<CPUSnapshot>()
-    private let ramCache = MetricCache<RAMSnapshot>()
-    private let diskCache = MetricCache<DiskSnapshot>()
+    private let cpuCache = MetricCache<MetricReading<CPUSnapshot>>()
+    private let ramCache = MetricCache<MetricReading<RAMSnapshot>>()
+    private let diskCache = MetricCache<MetricReading<DiskSnapshot>>()
     private let gpuCache = MetricCache<GPUUsageReading?>()
-    private let swapCache = MetricCache<SwapSnapshot>()
-    private let loadCache = MetricCache<LoadSnapshot>()
-    private let processCache = MetricCache<StatsParsers.ProcessTable>()
-    private let cyclesCache = MetricCache<Int>()
+    private let swapCache = MetricCache<MetricReading<SwapSnapshot>>()
+    private let loadCache = MetricCache<MetricReading<LoadSnapshot>>()
+    private let processCache = MetricCache<MetricReading<[DiagnosisProcess]>>()
+    private let vmCache = MetricCache<String>()
+    private let cyclesCache = MetricCache<MetricReading<Int>>()
     private var previousTicks: StatsParsers.CPUTicks?
-    private var lastCPU = CPUSnapshot(user: 0, sys: 0, idle: 100)
 
-    func cpu(maxAge: TimeInterval) async -> CPUSnapshot {
+    func cpu(maxAge: TimeInterval) async -> MetricReading<CPUSnapshot> {
         await cpuCache.value(maxAge: maxAge) { await self.captureCPU() }
     }
 
-    func ram(maxAge: TimeInterval) async -> RAMSnapshot {
+    func ram(maxAge: TimeInterval) async -> MetricReading<RAMSnapshot> {
         await ramCache.value(maxAge: maxAge) {
             let total = SystemInfo.physicalMemoryGB
-            let memory = StatsParsers.memory(fromVMStat: await self.run("/usr/bin/vm_stat", []))
-            return RAMSnapshot(used: memory.usedGB, total: total, app: memory.appGB,
+            let text = await self.vmStat(maxAge: maxAge)
+            let keys = ["Pages active:", "Pages wired down:", "Pages occupied by compressor:"]
+            let lines = text.split(whereSeparator: \.isNewline)
+            guard text.contains("page size of "), keys.allSatisfy({ key in
+                lines.contains { $0.hasPrefix(key) && $0.contains(where: \.isNumber) }
+            }) else { return MetricReading(nil, "vm_stat incompleto") }
+            let memory = StatsParsers.memory(fromVMStat: text)
+            return MetricReading(RAMSnapshot(used: memory.usedGB, total: total, app: memory.appGB,
                                wired: memory.wiredGB, compressed: memory.compressedGB,
-                               free: max(0, total - memory.usedGB))
+                               free: max(0, total - memory.usedGB)), "RAM")
         }
     }
 
-    func disk(maxAge: TimeInterval) async -> DiskSnapshot {
+    func disk(maxAge: TimeInterval) async -> MetricReading<DiskSnapshot> {
         await diskCache.value(maxAge: maxAge) {
             let path = FileManager.default.fileExists(atPath: "/System/Volumes/Data") ? "/System/Volumes/Data" : "/"
             let out = await self.run("/bin/df", ["-k", path])
             guard let disk = StatsParsers.disk(fromDF: out) else {
-                return DiskSnapshot(free: 0, total: 0, usedPercent: 0)
+                return MetricReading(nil, "df sin datos válidos")
             }
-            return DiskSnapshot(free: disk.freeGB, total: disk.totalGB, usedPercent: disk.usedPercent)
+            return MetricReading(DiskSnapshot(free: disk.freeGB, total: disk.totalGB, usedPercent: disk.usedPercent), "Disco")
         }
     }
 
@@ -80,43 +101,54 @@ final class SystemMetricsCollector {
         await gpuCache.value(maxAge: maxAge) { await GPUUsageReader.read() }
     }
 
-    func swap(maxAge: TimeInterval) async -> SwapSnapshot {
+    func swap(maxAge: TimeInterval) async -> MetricReading<SwapSnapshot> {
         await swapCache.value(maxAge: maxAge) {
-            guard let swap = SystemInfo.swapUsage else { return SwapSnapshot(used: 0, total: 0) }
-            return SwapSnapshot(used: swap.usedGB, total: swap.totalGB)
+            MetricReading(SystemInfo.swapUsage.map { SwapSnapshot(used: $0.usedGB, total: $0.totalGB) }, "vm.swapusage falló")
         }
     }
 
-    func load(maxAge: TimeInterval) async -> LoadSnapshot {
+    func load(maxAge: TimeInterval) async -> MetricReading<LoadSnapshot> {
         await loadCache.value(maxAge: maxAge) {
-            guard let load = SystemInfo.loadAverages else { return LoadSnapshot(l1: 0, l5: 0, l15: 0) }
-            return LoadSnapshot(l1: load.l1, l5: load.l5, l15: load.l15)
+            MetricReading(SystemInfo.loadAverages.map { LoadSnapshot(l1: $0.l1, l5: $0.l5, l15: $0.l15) }, "getloadavg falló")
+        }
+    }
+
+    func vmStat(maxAge: TimeInterval) async -> String {
+        await vmCache.value(maxAge: maxAge) { await self.run("/usr/bin/vm_stat", []) }
+    }
+
+    func processRows(maxAge: TimeInterval) async -> MetricReading<[DiagnosisProcess]> {
+        await processCache.value(maxAge: maxAge) {
+            let columns = "pid=,ppid=,lstart=,time=,rss=,%cpu=,comm="
+            let text = await self.run("/bin/ps", ["-A", "-o", columns])
+            let rows = await Task.detached(priority: .utility) { DiagnosisProcess.parse(text) }.value
+            return MetricReading(rows.isEmpty ? nil : rows, "ps sin filas válidas")
         }
     }
 
     func processes(limit: Int, maxAge: TimeInterval) async -> StatsParsers.ProcessTable {
-        // Cachear todas las filas permite compartir ps incluso con límites distintos.
-        let table = await processCache.value(maxAge: maxAge) {
-            StatsParsers.processTable(
-                fromPS: await self.run("/bin/ps", ["-A", "-o", "pid=,%cpu=,rss=,comm="]), limit: Int.max)
+        guard let rows = await processRows(maxAge: maxAge).value else {
+            return StatsParsers.ProcessTable(count: -1, topCPU: [], topRAM: [])
         }
-        return StatsParsers.ProcessTable(count: table.count,
-                                        topCPU: Array(table.topCPU.prefix(max(0, limit))),
-                                        topRAM: Array(table.topRAM.prefix(max(0, limit))))
+        return StatsParsers.processTable(rows: rows.map {
+            (String($0.id.pid), $0.name, $0.recentCPU, Double($0.rss) * 1024)
+        }, limit: limit)
     }
 
     func batteryCycles(maxAge: TimeInterval) async -> Int {
-        await cyclesCache.value(maxAge: maxAge) {
-            StatsParsers.cycleCount(fromIoreg: await self.run("/usr/sbin/ioreg", ["-rn", "AppleSmartBattery"]))
+        let reading = await cyclesCache.value(maxAge: maxAge) {
+            let raw = await self.run("/usr/sbin/ioreg", ["-rn", "AppleSmartBattery"])
+            return MetricReading(StatsParsers.measuredCycles(raw), "Sin CycleCount")
         }
+        return reading.value ?? -1
     }
 
     func uptime() async -> String {
-        guard let boot = SystemInfo.bootTime else { return "" }
+        guard let boot = SystemInfo.bootTime else { return "Sin lectura" }
         return StatsParsers.formatUptime(Date().timeIntervalSince(boot))
     }
 
-    private func readCPUTicks() -> StatsParsers.CPUTicks? {
+    func readCPUTicks() -> StatsParsers.CPUTicks? {
         var info = host_cpu_load_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
         let host = mach_host_self()
@@ -130,7 +162,7 @@ final class SystemMetricsCollector {
         return (info.cpu_ticks.0, info.cpu_ticks.1, info.cpu_ticks.2, info.cpu_ticks.3)
     }
 
-    private func captureCPU() async -> CPUSnapshot {
+    private func captureCPU() async -> MetricReading<CPUSnapshot> {
         if let ticks = readCPUTicks() {
             let previous: StatsParsers.CPUTicks
             let current: StatsParsers.CPUTicks
@@ -144,27 +176,23 @@ final class SystemMetricsCollector {
                 current = next
             }
             previousTicks = current
-            if let cpu = StatsParsers.cpuUsage(fromTicks: current, previous: previous) {
-                lastCPU = CPUSnapshot(user: cpu.user, sys: cpu.sys, idle: cpu.idle)
-            }
-            return lastCPU
+            let result = StatsParsers.cpuUsage(fromTicks: current, previous: previous)
+            return MetricReading(result.map { CPUSnapshot(user: $0.user, sys: $0.sys, idle: $0.idle) },
+                                 "Sin variación de ticks")
         }
         return await fallbackCPU()
     }
 
-    private func fallbackCPU() async -> CPUSnapshot {
+    private func fallbackCPU() async -> MetricReading<CPUSnapshot> {
         previousTicks = nil
         let out = await run("/usr/bin/top", ["-l", "1", "-n", "0"])
-        if let cpu = StatsParsers.cpuUsage(fromTop: out) {
-            lastCPU = CPUSnapshot(user: cpu.user, sys: cpu.sys, idle: cpu.idle)
-        } else {
-            lastCPU = CPUSnapshot(user: 0, sys: 0, idle: 100)
-        }
-        return lastCPU
+        let cpu = StatsParsers.cpuUsage(fromTop: out)
+        return MetricReading(cpu.map { CPUSnapshot(user: $0.user, sys: $0.sys, idle: $0.idle) },
+                             "Mach y top sin lectura")
     }
 
     private func run(_ executable: String, _ args: [String]) async -> String {
-        (try? await runShell(executable: executable, args: args))?
+        (try? await runShell(executable: executable, args: args, extraEnv: ["LC_ALL": "C"]))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 }
