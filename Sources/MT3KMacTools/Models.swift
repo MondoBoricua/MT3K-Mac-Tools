@@ -177,15 +177,22 @@ final class BrewState: ObservableObject {
 
     func isOutdated(_ method: InstallMethod) -> Bool {
         guard let name = method.brewPackageName else { return false }
-        let kind: BrewOutdatedEntry.Kind
+        // Un `.brewTap` del catálogo puede ser fórmula o cask según el tap: como
+        // el catálogo no fija el tipo, se busca en ambos (igual que en main, por
+        // nombre cualificado y corto). Antes el `default` los descartaba y Apps
+        // dejaba de ofrecer su update.
+        let kinds: [BrewOutdatedEntry.Kind]
         switch method {
-        case .brewCask: kind = .cask
-        case .brewFormula: kind = .formula
+        case .brewCask: kinds = [.cask]
+        case .brewFormula: kinds = [.formula]
+        case .brewTap: kinds = [.formula, .cask]
         default: return false
         }
         let aliases = [name, name.components(separatedBy: "/").last ?? name]
         return aliases.contains { alias in
-            outdatedPackages.contains(BrewOutdatedEntry(kind: kind, token: alias))
+            kinds.contains { kind in
+                outdatedPackages.contains(BrewOutdatedEntry(kind: kind, token: alias))
+            }
         }
     }
 

@@ -215,6 +215,24 @@ struct BrewOutdatedTests {
         #expect(entries?.contains(BrewOutdatedEntry(kind: .cask, token: "firefox")) == true)
     }
 
+    @Test("Los taps del catálogo cuentan como updates (fórmula y cask de tap)")
+    func consumerMatchesTapPackages() {
+        @MainActor
+        func matches(_ entries: [BrewOutdatedEntry], _ method: InstallMethod) -> Bool {
+            let state = BrewState()
+            state.outdatedPackages = Set(entries)
+            return state.isOutdated(method)
+        }
+        // Los dos casos del revisor: fórmula de tap (speedtest) y cask de tap (pear-desktop).
+        #expect(matches([.init(kind: .formula, token: "speedtest")], .brewTap("teamookla/speedtest/speedtest")))
+        #expect(matches([.init(kind: .cask, token: "pear-desktop")], .brewTap("pear-devs/pear/pear-desktop")))
+        // Tipos explícitos siguen funcionando.
+        #expect(matches([.init(kind: .formula, token: "wget")], .brewFormula("wget")))
+        #expect(matches([.init(kind: .cask, token: "firefox")], .brewCask("firefox")))
+        // Métodos no-brew no se marcan.
+        #expect(matches([.init(kind: .formula, token: "speedtest")], .npm("speedtest")) == false)
+    }
+
     @Test("Fórmula y cask con el mismo nombre no se funden (clave tipo + token)")
     func keepsFormulaAndCaskDistinct() {
         let json = """
