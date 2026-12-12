@@ -128,6 +128,11 @@ final class FlowLocalTranscriber {
 /// sola fuente para precarga y transcripción: el encabezado y el estado nunca
 /// muestran modelos distintos, y no afirman nada que no se haya medido.
 enum FlowLocalModelPresentation {
+    static func loadingStatus(effective: String?, requested: String) -> String {
+        let name = FlowLocalTranscriber.resolveEffectiveModel(folderLastComponent: effective, requested: requested)
+        return "Cargando modelo local \(name)… La primera compilación puede tardar varios minutos."
+    }
+
     /// Encabezado del panel Provider local: no nombra un modelo sin confirmar;
     /// con carga confirmada muestra el EFECTIVO (el fallback puede elegir otro).
     static func header(effective: String?) -> String {

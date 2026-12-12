@@ -131,7 +131,7 @@ final class FlowState: ObservableObject {
     func preloadLocalModel() async {
         guard !localModelLoading else { return }
         localModelLoading = true
-        localModelStatus = "Descargando/cargando \(localModelVariant) (WhisperKit, ~1.5 GB la primera vez)…"
+        localModelStatus = "Preparando \(localEffectiveModel ?? localModelVariant) con WhisperKit…"
         defer { localModelLoading = false }
         do {
             let loaded = try await localTranscriber.preload(model: localModelVariant)
@@ -177,7 +177,7 @@ final class FlowState: ObservableObject {
     private func transcribeRecording(audioPath: String, duration: Double, targetPID: pid_t?, peakDB: Float) async {
         let isLocal = activeProvider == .local
         if isLocal, !localModelReady {
-            status = "Cargando modelo local \(localModelVariant)… La primera vez compila para el Neural Engine y puede tardar varios minutos (no está congelado)."
+            status = FlowLocalModelPresentation.loadingStatus(effective: localEffectiveModel, requested: localModelVariant)
             cursorHUD.update(level: 0, mode: .processing)
         }
         do {
