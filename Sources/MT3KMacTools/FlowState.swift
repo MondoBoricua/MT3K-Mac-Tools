@@ -32,6 +32,8 @@ final class FlowState: ObservableObject {
     @Published var cleanupModel = FlowTextCleaner.defaultModel
     @Published var localModelLoading = false
     @Published var localModelReady = false
+    /// Carpeta confirmada por WhisperKit. Solo localModelReady confirma la carga.
+    @Published private(set) var localEffectiveModel: String?
     @Published var fileTranscriptionBusy = false
     @Published var fileTranscriptionStatus = "Suelta aquí un audio o video, o elige un archivo."
 
@@ -92,11 +94,6 @@ final class FlowState: ObservableObject {
         openAIKeySaved = FlowSecrets.hasAPIKey(for: .openAI)
     }
 
-    func loadHistory() {
-        history = FlowHistoryStore.loadAndCleanup()
-        learnedReplacements = FlowLearnedDictionary.load()
-    }
-
     func configureTranscription(provider: FlowProvider, model: String, language: FlowLanguage) {
         activeProvider = provider
         activeCloudModel = model
@@ -113,15 +110,41 @@ final class FlowState: ObservableObject {
         return FlowLearnedDictionary.apply(to: text)
     }
 
+    /// Publica la carga confirmada del modelo desde UNA sola función (precarga y
+    /// transcripción): el nombre EFECTIVO manda y limpia mensajes viejos (error
+    /// de un fallo total anterior o «Preparando»).
+    private func publishLocalModelLoaded() {
+        let effective = FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: localTranscriber.effectiveModelName,
+            requested: localModelVariant)
+        localEffectiveModel = effective
+        localModelReady = true
+        localModelStatus = FlowLocalModelPresentation.statusAfterLoad(effective: effective)
+    }
+
     func preloadLocalModel() async {
         guard !localModelLoading else { return }
         localModelLoading = true
-        localModelStatus = "Descargando/cargando \(localModelVariant) (WhisperKit, ~1.5 GB la primera vez)…"
+        localModelStatus = "Preparando \(localEffectiveModel ?? localModelVariant) con WhisperKit…"
         defer { localModelLoading = false }
         do {
-            try await localTranscriber.preload(model: localModelVariant)
-            localModelReady = true
-            localModelStatus = "Modelo local \(localModelVariant) listo."
+            let loaded = try await localTranscriber.preload(model: localModelVariant)
+            let effective = FlowLocalTranscriber.resolveEffectiveModel(
+                folderLastComponent: localTranscriber.effectiveModelName,
+                requested: localModelVariant)
+            localEffectiveModel = effective
+            if loaded {
+                // El pipeline quedó cargado de verdad (ya estaba o se cargó ahora).
+                localModelReady = true
+                localModelStatus = FlowLocalModelPresentation.statusAfterLoad(effective: effective)
+            } else {
+                // WhisperKit sólo DESCARGÓ (download sin load): la carga y
+                // compilación reales ocurren con el primer dictado. No decir
+                // "listo": localModelReady queda en false a propósito para que
+                // el aviso de compilación del primer dictado siga apareciendo.
+                localModelReady = false
+                localModelStatus = FlowLocalModelPresentation.statusAfterPreload(model: effective)
+            }
         } catch {
             localModelReady = false
             localModelStatus = "No se pudo cargar el modelo local: \(error.localizedDescription)"
@@ -139,14 +162,16 @@ final class FlowState: ObservableObject {
             language: whisperLanguageCode,
             translate: activeLanguage == .translateEnglish
         )
-        localModelReady = true
+        // Una transcripción directa confirma la carga también (p. ej. tras un
+        // fallo total de la precarga): el estado y el encabezado se actualizan.
+        publishLocalModelLoaded()
         return text
     }
 
     private func transcribeRecording(audioPath: String, duration: Double, targetPID: pid_t?, peakDB: Float) async {
         let isLocal = activeProvider == .local
         if isLocal, !localModelReady {
-            status = "Cargando modelo local \(localModelVariant)… La primera vez compila para el Neural Engine y puede tardar varios minutos (no está congelado)."
+            status = FlowLocalModelPresentation.loadingStatus(effective: localEffectiveModel, requested: localModelVariant)
             cursorHUD.update(level: 0, mode: .processing)
         }
         do {
@@ -160,12 +185,12 @@ final class FlowState: ObservableObject {
             let cleaned = await cleanupTranscription(text)
             guard !Task.isCancelled else { return }
             appendHistory(raw: text, cleaned: cleaned, durationSecs: duration, audioPath: audioPath)
-            paste(cleaned, targetPID: targetPID)
+            let pasted = clipboardCoordinator.paste(cleaned, targetPID: targetPID)
             if isLocal {
                 let detected = (activeLanguage == .automatic) ? " · detectó: \(localTranscriber.lastDetectedLanguage ?? "?")" : ""
-                status = "Dictado pegado (local)\(detected)."
+                status = pasted ? "Dictado pegado (local)\(detected)." : "No pude escribir el portapapeles; el dictado quedó en el history."
             } else {
-                status = "Dictado pegado con \(activeProvider.rawValue)."
+                status = pasted ? "Dictado pegado con \(activeProvider.rawValue)." : "No pude escribir el portapapeles; el dictado quedó en el history."
             }
             cursorHUD.hide()
         } catch {
@@ -231,52 +256,6 @@ final class FlowState: ObservableObject {
         fileTranscriptionRun += 1
         fileTranscriptionBusy = false
         fileTranscriptionStatus = "Transcripción de archivo cancelada."
-    }
-
-    // MARK: - History: copiar, exportar, diccionario
-
-    func copyToClipboard(_ entry: FlowHistoryEntry) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.cleaned, forType: .string)
-        historyStatus = "Dictado copiado al portapapeles."
-    }
-
-    func copyLastDictation() {
-        guard let last = history.first(where: { !$0.isError }) else {
-            status = "Todavía no hay dictados que copiar."
-            return
-        }
-        copyToClipboard(last)
-        status = "Último dictado copiado al portapapeles."
-    }
-
-    func exportHistory(to url: URL) {
-        do {
-            try FlowHistoryQuery.markdown(history).write(to: url, atomically: true, encoding: .utf8)
-            historyStatus = "History exportado a \(url.lastPathComponent)."
-        } catch {
-            historyStatus = "No pude exportar: \(error.localizedDescription)"
-        }
-    }
-
-    func addReplacement(from: String, to: String) {
-        do {
-            let added = try FlowLearnedDictionary.add(from: from, to: to)
-            learnedReplacements = FlowLearnedDictionary.load()
-            historyStatus = added ? "Reemplazo añadido: \(from) → \(to)" : "Escribe dos textos distintos para crear un reemplazo."
-        } catch {
-            historyStatus = "No pude guardar el reemplazo: \(error.localizedDescription)"
-        }
-    }
-
-    func removeReplacement(_ replacement: FlowLearnedReplacement) {
-        do {
-            try FlowLearnedDictionary.remove(replacement)
-            learnedReplacements = FlowLearnedDictionary.load()
-            historyStatus = "Reemplazo eliminado: \(replacement.from) → \(replacement.to)"
-        } catch {
-            historyStatus = "No pude eliminar el reemplazo: \(error.localizedDescription)"
-        }
     }
 
     func setFlowActive(_ active: Bool) {
@@ -586,78 +565,14 @@ final class FlowState: ObservableObject {
     }
 
 
-    private var pasteRestoreTask: Task<Void, Never>?
+    private lazy var clipboardCoordinator: FlowClipboardCoordinator = {
+        let coordinator = FlowClipboardCoordinator()
+        coordinator.onRestoreFailure = { [weak self] in
+            self?.status = "No pude restaurar el contenido anterior del portapapeles."
+        }
+        return coordinator
+    }()
     private var transcriptionTask: Task<Void, Never>?
-
-    private func paste(_ text: String, targetPID: pid_t?) {
-        let pasteboard = NSPasteboard.general
-        let previous = pasteboard.string(forType: .string)
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-
-        let source = CGEventSource(stateID: .hidSystemState)
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)
-        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false)
-        keyDown?.flags = .maskCommand
-        keyUp?.flags = .maskCommand
-        if let targetPID {
-            keyDown?.postToPid(targetPID)
-            keyUp?.postToPid(targetPID)
-        } else {
-            keyDown?.post(tap: .cghidEventTap)
-            keyUp?.post(tap: .cghidEventTap)
-        }
-
-        if let previous {
-            // Cancel any pending restore so a rapid second dictation isn't clobbered
-            // by the previous invocation's delayed clipboard restore.
-            pasteRestoreTask?.cancel()
-            pasteRestoreTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(900))
-                guard !Task.isCancelled else { return }
-                pasteboard.clearContents()
-                pasteboard.setString(previous, forType: .string)
-            }
-        }
-    }
-
-    func appendHistory(raw: String, cleaned: String, durationSecs: Double, audioPath: String?) {
-        do {
-            _ = try FlowHistoryStore.append(raw: raw, cleaned: cleaned, durationSecs: durationSecs, audioPath: audioPath)
-            loadHistory()
-            historyStatus = "Entrada añadida al history."
-        } catch {
-            historyStatus = "No pude guardar history: \(error.localizedDescription)"
-        }
-    }
-
-    func updateHistoryCorrection(_ entry: FlowHistoryEntry, cleaned: String) {
-        var updated = entry
-        updated.cleaned = cleaned
-        do {
-            try FlowHistoryStore.update(updated)
-            let learned = try FlowLearnedDictionary.learn(before: entry.cleaned, after: cleaned)
-            loadHistory()
-            if learned.isEmpty {
-                historyStatus = "Corrección guardada. No había pares claros para aprender."
-            } else {
-                let label = learned.map { "\($0.from) → \($0.to)" }.joined(separator: ", ")
-                historyStatus = "Corrección guardada y aprendida: \(label)"
-            }
-        } catch {
-            historyStatus = "No pude guardar corrección: \(error.localizedDescription)"
-        }
-    }
-
-    func deleteHistoryEntry(_ entry: FlowHistoryEntry) {
-        do {
-            try FlowHistoryStore.delete(entry)
-            loadHistory()
-            historyStatus = "Entrada eliminada."
-        } catch {
-            historyStatus = "No pude eliminar entrada: \(error.localizedDescription)"
-        }
-    }
 
     func revealLastClip() {
         guard !lastClipPath.isEmpty else { return }
@@ -680,7 +595,8 @@ final class FlowState: ObservableObject {
         case .local:
             status = "Provider local seleccionado."
             providerStatus = "Local: WhisperKit (CoreML) transcribe y gemma3:1b limpia el texto. 100% offline."
-            localModelStatus = "Preparando modelo local \(localModelVariant)… (la primera vez descarga ~1.5 GB)"
+            // Sin precarga nada se está cargando: no decir «Preparando».
+            localModelStatus = FlowLocalModelPresentation.idleStatus(effective: localEffectiveModel, ready: localModelReady)
             if preload { Task { await preloadLocalModel() } }
         case .groq:
             status = "Provider Groq seleccionado."

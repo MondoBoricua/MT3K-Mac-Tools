@@ -122,3 +122,76 @@ enum NativeChargeLimit {
         return "macOS ya gestiona el límite de carga con Charge Limit; Battery Guard no se ofrece en este equipo."
     }
 }
+
+struct BatteryReading {
+    var percent: Int = 0
+    var chargingState: String = "unknown"
+    var powerSource: String = "unknown"
+    var hasBattery = false
+
+    var adapterConnected: Bool {
+        powerSource.localizedCaseInsensitiveContains("AC")
+    }
+}
+
+struct BatterySMCProbe {
+    var chargeInhibit = false
+    var forceDischarge = false
+    var bclm = false
+    var chargingInhibited = false
+    var forceDischarging = false
+    var bclmValue: String = "unavailable"
+
+    var hasModernControl: Bool { chargeInhibit }
+}
+
+/// Parser puro del probe del daemon y del helper (testeable sin AppKit). El helper
+/// SIEMPRE emite `chargeInhibit`/`forceDischarge`/`bclm` (MT3KBatteryHelper/main.swift):
+/// si falta uno la respuesta está vacía o truncada → nil ("sin probe"), nunca un
+/// struct por defecto que falsee "no soportado".
+enum BatteryProbeParser {
+    static let requiredKeys: Set<String> = ["chargeInhibit", "forceDischarge", "bclm"]
+
+    static func parse(_ raw: String) -> BatterySMCProbe? {
+        var probe = BatterySMCProbe()
+        var seen: Set<String> = []
+        for line in raw.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty else { return nil }
+            let key = parts[0]
+            let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { return nil }
+            // Una clave reconocida dos veces (o un booleano cortado a media
+            // palabra) delata una lectura corrupta: se rechaza COMPLETA, porque
+            // registrarla como campo presente + falso activaría nativeOnly con
+            // una respuesta truncada.
+            guard !seen.contains(key) else { return nil }
+            switch key {
+            case "chargeInhibit":
+                guard let flag = Bool(value) else { return nil }
+                probe.chargeInhibit = flag
+            case "forceDischarge":
+                guard let flag = Bool(value) else { return nil }
+                probe.forceDischarge = flag
+            case "bclm":
+                guard let flag = Bool(value) else { return nil }
+                probe.bclm = flag
+            case "chargingInhibited":
+                guard let flag = Bool(value) else { return nil }
+                probe.chargingInhibited = flag
+            case "forceDischarging":
+                guard let flag = Bool(value) else { return nil }
+                probe.forceDischarging = flag
+            case "bclmValue":
+                guard value == "unavailable" || UInt8(value) != nil else { return nil }
+                probe.bclmValue = value
+            default:
+                // Clave desconocida (helper futuro): se ignora sin rastrear duplicados.
+                continue
+            }
+            seen.insert(key)
+        }
+        guard requiredKeys.isSubset(of: seen) else { return nil }
+        return probe
+    }
+}
