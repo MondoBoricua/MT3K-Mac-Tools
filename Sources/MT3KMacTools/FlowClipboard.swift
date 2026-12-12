@@ -121,33 +121,28 @@ final class FlowClipboardCoordinator {
     @discardableResult
     func writeForPaste(_ text: String) -> Int? {
         restoreTask?.cancel()
-
-        // Contenido a devolver después: mientras la última generación de Flow
-        // siga vigente, el original del usuario vive en `pending` (lo que hay en
-        // el portapapeles es el dictado ANTERIOR, no una copia del usuario); si
-        // alguien más copió, lo que hay ahora ES del usuario y se relee.
+        let initial = pasteboard.changeCount
         let snapshot: FlowClipboardSnapshot
-        if let pending, FlowClipboardRestore.ownsClipboard(
-            ourChangeCount: pending.generation,
-            currentChangeCount: pasteboard.changeCount) {
+        if let pending, pending.generation == initial {
             snapshot = pending.snapshot
         } else {
+            pending = nil
             snapshot = FlowClipboardSnapshot(from: pasteboard)
         }
 
-        // La generación se captura con el RETORNO de clearContents (atómico con
-        // la escritura): leer `changeCount` después de setString podría recoger
-        // la generación de una copia ajena intercalada y restaurar encima de ella.
+        // La materialización de datos diferidos puede coincidir con una copia ajena.
+        guard pasteboard.changeCount == initial else {
+            pending = nil
+            return nil
+        }
         let generation = pasteboard.clearContents()
-        let wrote = pasteboard.setString(text, forType: .string)
-        pending = snapshot.isEmpty ? nil : PendingRestore(snapshot: snapshot, generation: generation)
-
-        guard wrote else { return nil }
+        pending = PendingRestore(snapshot: snapshot, generation: generation)
+        guard pasteboard.changeCount == generation, pasteboard.setString(text, forType: .string) else {
+            finishRestore(generation: generation)
+            return nil
+        }
         guard FlowClipboardRestore.ownsClipboard(
-            ourChangeCount: generation,
-            currentChangeCount: pasteboard.changeCount) else {
-            // Una copia ajena nos ganó el portapapeles entre la escritura y el
-            // chequeo: no pegamos y tampoco la pisaremos con la restauración.
+            ourChangeCount: generation, currentChangeCount: pasteboard.changeCount) else {
             pending = nil
             return nil
         }
@@ -161,7 +156,7 @@ final class FlowClipboardCoordinator {
         let delay = restoreDelay
         restoreTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard let self else { return }
+            guard !Task.isCancelled, let self else { return }
             self.finishRestore(generation: generation)
         }
     }
