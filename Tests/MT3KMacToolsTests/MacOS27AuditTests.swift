@@ -155,7 +155,7 @@ struct FlowClipboardCoordinatorTests {
         #expect(coordinator.writeForPaste("D2") != nil)
         coordinator.scheduleRestore()
 
-        try? await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         #expect(double.text == "A")   // no D1 ni D2: la copia inicial del usuario
         #expect(coordinator.pending == nil)
     }
@@ -170,7 +170,7 @@ struct FlowClipboardCoordinatorTests {
         coordinator.scheduleRestore()
         double.foreignWrite("B")      // el usuario copió B durante los 900 ms
 
-        try? await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         #expect(double.text == "B")
         #expect(coordinator.pending == nil)
     }
@@ -183,7 +183,7 @@ struct FlowClipboardCoordinatorTests {
         #expect(coordinator.writeForPaste("D1") != nil)
         coordinator.scheduleRestore()
 
-        try? await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         #expect(double.items.isEmpty)
         #expect(coordinator.pending == nil)
     }
@@ -226,7 +226,7 @@ struct FlowClipboardCoordinatorTests {
         // Un segundo dictado empieza y termina SIN pegar: aquí no se llama a
         // writeForPaste ni scheduleRestore, así que la espera original sigue viva.
 
-        try? await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         #expect(double.text == "A")   // la copia original vuelve igualmente
     }
 
@@ -248,7 +248,7 @@ struct FlowClipboardCoordinatorTests {
         let coordinator = makeCoordinator(double)
         #expect(coordinator.writeForPaste("D") != nil)
         coordinator.scheduleRestore()
-        try await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         #expect(double.writtenTypes == original.types)
         #expect(double.items.first?[marker] == Data())
         #expect(double.text == "A")
@@ -261,7 +261,7 @@ struct FlowClipboardCoordinatorTests {
         let coordinator = makeCoordinator(double)
         #expect(coordinator.writeForPaste("D") != nil)
         coordinator.scheduleRestore()
-        try await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         #expect(double.text == "original")
     }
 
@@ -290,7 +290,7 @@ struct FlowClipboardCoordinatorTests {
         coordinator.restoreDelay = .milliseconds(10)
         #expect(coordinator.writeForPaste("D") != nil)
         coordinator.scheduleRestore()
-        try await Task.sleep(for: .milliseconds(100))
+        await coordinator.waitForRestore()
         #expect(board.string(forType: .string) == "original")
         #expect(board.pasteboardItems?.first?.types == types)
         #expect(board.data(forType: marker) == Data())
@@ -305,7 +305,7 @@ struct FlowClipboardCoordinatorTests {
         coordinator.onRestoreFailure = { failed = true }
         #expect(coordinator.writeForPaste("D") != nil)
         coordinator.scheduleRestore()
-        try await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         #expect(failed)
         #expect(coordinator.pending == nil)
     }
@@ -326,7 +326,7 @@ struct FlowClipboardCoordinatorTests {
         #expect(double.items == [[.string: Data("D1".utf8)]])   // el dictado reemplazó todo
         coordinator.scheduleRestore()
 
-        try? await Task.sleep(for: .milliseconds(80))
+        await coordinator.waitForRestore()
         // Imagen, RTF y los dos elementos vuelven intactos, no sólo el texto.
         #expect(double.items == original)
     }

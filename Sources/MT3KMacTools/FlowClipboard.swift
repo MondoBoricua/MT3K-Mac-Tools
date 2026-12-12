@@ -141,6 +141,10 @@ final class FlowClipboardCoordinator {
         }
     }
 
+    func waitForRestore() async {
+        await restoreTask?.value
+    }
+
     private func finishRestore(generation: Int) {
         // Sólo la restauración de la ÚLTIMA generación decide: si un dictado más
         // nuevo la re-armó, esta quedó obsoleta y no toca el portapapeles.
@@ -151,5 +155,31 @@ final class FlowClipboardCoordinator {
             currentChangeCount: pasteboard.changeCount,
             cancelled: false) else { return }
         if !pending.snapshot.write(to: pasteboard) { onRestoreFailure?() }
+    }
+}
+
+extension FlowClipboardCoordinator {
+    /// Escribe el dictado en el portapapeles y envía Cmd+V. Devuelve false si el
+    /// portapapeles se perdió (falló la escritura o una copia ajena nos ganó
+    /// entre la escritura y el chequeo): en ese caso NO se pega nada.
+    func paste(_ text: String, targetPID: pid_t?) -> Bool {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)
+        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false)
+        guard let keyDown, let keyUp, writeForPaste(text) != nil else { return false }
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+        if let targetPID {
+            keyDown.postToPid(targetPID)
+            keyUp.postToPid(targetPID)
+        } else {
+            keyDown.post(tap: .cghidEventTap)
+            keyUp.post(tap: .cghidEventTap)
+        }
+
+        // El coordinador conserva el contenido ORIGINAL aunque un dictado más
+        // nuevo re-escriba el portapapeles antes de que esta espera termine.
+        scheduleRestore()
+        return true
     }
 }
