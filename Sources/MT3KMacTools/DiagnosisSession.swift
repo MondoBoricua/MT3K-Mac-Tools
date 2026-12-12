@@ -1,0 +1,200 @@
+import AppKit
+import Observation
+import UniformTypeIdentifiers
+
+private struct DiagnosisReading: Sendable {
+    let time: ContinuousClock.Instant
+    let ticks: StatsParsers.CPUTicks?
+    let rows: MetricReading<[DiagnosisProcess]>
+    let swap: MetricReading<DiagnosisSwap>
+    let occupied: MetricReading<Double>
+    let disk: MetricReading<Double>
+    let pressure: MetricReading<Int>
+    let thermal: MetricReading<Int>
+
+    @MainActor static func capture() async -> Self {
+        let collector = SystemMetricsCollector.shared
+        let ticks = collector.readCPUTicks()
+        let time = ContinuousClock.now
+        let pressure = SystemInfo.pressureReading
+        let thermal = SystemInfo.thermalReading
+        let rows = await collector.processRows(maxAge: 0)
+        let vm = await collector.vmStat(maxAge: 0)
+        let swap = await collector.swap(maxAge: 0)
+        let disk = await collector.disk(maxAge: 0)
+        return Self(time: time, ticks: ticks, rows: rows,
+                    swap: MetricReading(DiagnosisSwap.parse(vm), "Faltan contadores de swap"),
+                    occupied: MetricReading(swap.value?.used, swap.reason ?? "Swap"),
+                    disk: MetricReading(disk.value?.usedPercent, disk.reason ?? "Disco"),
+                    pressure: pressure, thermal: MetricReading(thermal.value?.state, thermal.reason ?? "Estado térmico"))
+    }
+
+    func interval(_ id: Int, from base: Self, root: DiagnosisProcess.ID?) -> DiagnosisInterval {
+        let seconds = base.time.duration(to: time).secondsValue
+        let delta = base.swap.value.flatMap { swap.value?.delta(from: $0) }
+        let cpu = base.ticks.flatMap { first in
+            ticks.flatMap { StatsParsers.cpuUsage(fromTicks: $0, previous: first) }
+        }
+        var gaps = [pressure.reason, thermal.reason, rows.reason, occupied.reason, disk.reason,
+                    swap.reason, base.rows.reason].compactMap { $0 }
+        if cpu == nil { gaps.append("Falta el delta de CPU") }
+        if delta == nil { gaps.append("Contadores de swap incompletos o reiniciados") }
+        if !(1...3).contains(seconds) { gaps.append("Intervalo fuera de tiempo") }
+        let processes = usage(from: base, root: root, elapsed: seconds)
+        if processes?.isEmpty != false { gaps.append("Proceso no observado") }
+        return DiagnosisInterval(id: id, elapsed: seconds, cpu: cpu.map { $0.user + $0.sys },
+                                 pressure: pressure.value, swap: delta, occupied: occupied.value,
+                                 thermal: thermal.value, disk: disk.value, processes: processes, missing: gaps)
+    }
+
+    private func usage(from base: Self, root: DiagnosisProcess.ID?, elapsed: Double) -> [DiagnosisProcess.Usage]? {
+        guard let before = base.rows.value, let now = rows.value else { return nil }
+        let all = DiagnosisProcess.usage(from: before, to: now, elapsed: elapsed)
+        guard let root else { return all }
+        let members = DiagnosisProcess.family(now, root: root)
+        guard all.contains(where: { $0.id == root }) else { return nil }
+        return all.filter { members.contains($0.id) }.map {
+            var value = $0
+            value.threads = DiagnosisProcess.threads(value.id.pid)
+            return value
+        }
+    }
+}
+
+private extension Duration {
+    var secondsValue: Double {
+        Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+}
+
+@MainActor @Observable
+final class DiagnosisSession {
+    private static var didAutostart = false
+    private var task: Task<Void, Never>?
+    private var started = ContinuousClock.now
+    private(set) var marks: [Double] = []
+    private(set) var progress = 0
+    private(set) var sampling = false
+    private(set) var result: DiagnosisRules?
+    private(set) var previous: DiagnosisWindow?
+    private(set) var deep: DiagnosisSample?
+    private(set) var error: String?
+    var running: Bool { task != nil }
+
+    func appear() {
+        guard !Self.didAutostart,
+              ProcessInfo.processInfo.environment["MT3K_DIAGNOSIS_AUTOSTART"] == "1" else { return }
+        Self.didAutostart = true
+        start(DiagnosisTarget(mode: .mac))
+    }
+
+    func mark() {
+        let offset = started.duration(to: .now).secondsValue
+        if running && !sampling && offset <= 30 { marks.append(offset) }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        sampling = false
+    }
+
+    func clear() {
+        guard !running else { return }
+        result = nil
+        previous = nil
+        deep = nil
+        error = nil
+    }
+
+    func start(_ target: DiagnosisTarget, comparing: Bool = false) {
+        guard !running else { return }
+        started = .now
+        marks = []
+        progress = 0
+        error = nil
+        task = Task {
+            defer { if !Task.isCancelled { task = nil } }
+            do {
+                let report = try await measure(target)
+                try Task.checkCancellation()
+                previous = comparing ? result?.window : nil
+                result = report
+            } catch is CancellationError {
+                return
+            } catch is ConnectionCheck.Failure {
+                if !Task.isCancelled { self.error = "Destino privado o sin resolución pública. Comprueba la dirección." }
+            } catch {
+                if !Task.isCancelled { self.error = "La app ya no está disponible. Actualiza la lista y vuelve a elegirla." }
+            }
+        }
+    }
+
+    private func isSameApp(_ target: DiagnosisTarget) -> Bool {
+        guard let pid = target.pid, let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated, let launch = target.launch else { return false }
+        return app.launchDate == launch
+    }
+
+    private func measure(_ target: DiagnosisTarget) async throws -> DiagnosisRules {
+        async let network = ConnectionCheck.run(target.url)
+        var last = await DiagnosisReading.capture()
+        let root = last.rows.value?.first { $0.id.pid == target.pid }?.id
+        if target.mode == .app && (root == nil || !isSameApp(target)) { throw DiagnosisProfiler.Failure.incomplete }
+        var points: [DiagnosisInterval] = []
+        for index in 1...15 {
+            try await Task.sleep(until: started.advanced(by: .seconds(index * 2)), clock: .continuous)
+            try Task.checkCancellation()
+            let reading = await DiagnosisReading.capture()
+            try Task.checkCancellation()
+            points.append(reading.interval(index, from: last, root: root))
+            last = reading
+            progress = index
+        }
+        let connection = try await network
+        try Task.checkCancellation()
+        let window = DiagnosisWindow(target: target, intervals: points, marks: marks, network: connection)
+        return await Task.detached(priority: .utility) { DiagnosisRules(window) }.value
+    }
+
+    func profile(_ target: DiagnosisTarget) {
+        guard !running, target.mode == .app, let pid = target.pid, isSameApp(target) else {
+            error = "Vuelve a seleccionar una app abierta."
+            return
+        }
+        error = nil
+        deep = nil
+        sampling = true
+        task = Task {
+            defer {
+                if !Task.isCancelled {
+                    task = nil
+                    sampling = false
+                }
+            }
+            do {
+                let reading = try await DiagnosisProfiler.measure(pid: pid)
+                try Task.checkCancellation()
+                guard isSameApp(target) else { throw DiagnosisProfiler.Failure.incomplete }
+                deep = reading
+            } catch {
+                if !Task.isCancelled {
+                    self.error = "No se pudo leer el hilo principal. Puede que la app se cerrara o macOS denegara el acceso."
+                }
+            }
+        }
+    }
+
+    func export() {
+        guard let result else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Diagnóstico.md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try result.markdown(previous: previous, deep: deep).write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            self.error = "No se pudo guardar el resumen. Elige otra carpeta."
+        }
+    }
+}
