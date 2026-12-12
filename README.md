@@ -70,8 +70,7 @@ Requires macOS 14 or later on Apple Silicon. See the [changelog](CHANGELOG.md) f
 - **Battery Guard**: charge-limit control on Apple Silicon via a signed privileged helper that enforces the limit autonomously (SMC charge inhibit), even with the app closed. On Macs running macOS 26.4+ where Apple's own Charge Limit owns charging and the SMC charge keys are gone, the pane steps aside: it shows the macOS limit and lets you remove the now-unneeded helper, while Macs with working SMC keys keep every Battery Guard control.
 - **Displays / Power / Stats / Ollama** panes: multi-display brightness & gamma, power management, a live system stats dashboard, and a local Ollama model manager.
 - Menu bar suite: main popover with live CPU/GPU/RAM/disk/battery/Ollama status and quick toggles (Caffeine, Battery Guard), plus optional compact per-metric meters.
-- Asks before deleting anything in the storage cleaner, and tells you when a newer version is out.
-- Ships as a tiny native `.app` bundle, not a Chromium/webview monster.
+- Asks before deleting anything in the storage cleaner, and tells you when a newer version is out. When the release carries the signed zip it can install it for you after checking that it is a newer, notarized build from the same Developer ID team; otherwise it points to Patreon.- Ships as a tiny native `.app` bundle, not a Chromium/webview monster.
 
 ## Highlights
 

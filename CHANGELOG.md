@@ -3,7 +3,8 @@
 ## Unreleased
 
 ### New
-- **Diagnóstico.** Mark a slowdown during a 30-second recording, compare two runs, and export a private Markdown summary. Optional checks profile one app’s main thread or time five HTTPS requests to a public site you choose.
+- **Diagnóstico: "¿Por qué va lenta?"** A new pane (also in the menu bar popover) records about 30 seconds of the whole Mac, one app or an internet destination and explains what it saw in plain words: up to three findings with the evidence, what speaks against each one and a reversible thing to try. It keeps working when the Mac is saturated, groups processes by program ("node ×122"), separates swap in use from swap activity, and tells you when most of the work comes from short-lived processes. "Una app" can also sample the app's main thread for 10 seconds while you reproduce the lag (experimental) and say what kept it busy. "Internet" times five HTTPS requests to a public site you choose and notes when traffic leaves through a VPN tunnel. Mark the moment you notice the slowdown, repeat and compare two runs, and export a Markdown summary without process names, paths or addresses. Nothing runs in the background and the app never quits processes or changes settings.
+- **One-click updates.** When a newer release is out the app shows a notification, the sidebar notice and a line in the menu bar popover. If the GitHub release carries the signed zip, "Instalar y reiniciar" downloads it, checks that it is a newer build signed by the same Developer ID team and notarized, swaps the app atomically (the old copy goes to the Trash) and relaunches. Releases without the zip keep pointing to Patreon, and builds from source are told to update with git. Nothing installs without a click.
 - **Flow: transcribe a file.** Drop an audio or video file on the Flow pane (or pick one) and the transcript lands in history and on the clipboard. Works with the Local, Groq and OpenAI providers; cloud uploads are limited to 25 MB of extracted audio.
 - **Flow: usage stats.** Words today, words in history, speaking speed and time saved compared with typing.
 - **Flow: searchable history.** Search past dictations, copy any of them, show more than the last eight and export everything as Markdown. The menu bar gets "Copiar último dictado".
@@ -14,6 +15,11 @@
 - **Flow: editable dictionary.** Add replacements by hand (names, brands, acronyms) and remove the ones you no longer want. Case-only fixes such as "github" → "GitHub" now apply.
 
 ### Fixes
+- Flow no longer overwrites something you copied right after a dictation: the clipboard is restored only if it still holds the dictated text, with rich text, images and multiple items intact, also across back-to-back dictations.
+- Flow shows the WhisperKit model that actually loaded after a fallback, and tells a downloaded model from a loaded one.
+- Flow: file transcription uses the current audio export API (the old one is deprecated in the macOS 27 SDK).
+- Apps and the menu bar count Homebrew updates once (the menu bar counted casks twice), include packages installed from taps, and say "sin verificar" or show the last known result when `brew outdated` fails instead of "all up to date".
+- Battery: a truncated or malformed helper answer is treated as no reading instead of "no charge control", so it can no longer switch the pane to the macOS limit or clear the Battery Guard preference.
 - Stats and menu bar meters now flag unavailable readings instead of reporting normal pressure, an idle CPU, or empty swap on a failed read.
 - Battery: when macOS already owns the charge limit (native Charge Limit on Apple silicon, macOS 26.4+) and the SMC charge keys no longer exist, the Battery Guard pane stops offering the helper and shows the macOS limit with a shortcut to System Settings, and the helper can be removed from the same pane. Where the SMC keys still work, Battery Guard behaves exactly as before.
 - Flow: a recording with no voice is discarded instead of being sent to the transcription provider, and the phrases Whisper invents over silence ("Subtítulos realizados por la comunidad de Amara.org", "Gracias por ver el video" on a near-silent clip) are no longer pasted.

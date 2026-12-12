@@ -38,6 +38,9 @@ struct DiagnosisSample: Sendable {
         let top = ordered.prefix(3).map {
             "\($0.key.rawValue) (\(Int((100 * Double($0.value) / Double(total)).rounded())) %)"
         }
+        if percent < 5 {
+            return "Mientras la usabas, el hilo principal estuvo casi siempre en espera (ocupado menos del 5 % del tiempo)."
+        }
         let result = "Mientras la usabas, el hilo principal estuvo ocupado el \(percent) % del tiempo."
         return top.isEmpty ? result : result + " Lo que más pesó fue " + top.joined(separator: ", ") + "."
     }
