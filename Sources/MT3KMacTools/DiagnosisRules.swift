@@ -17,6 +17,7 @@ struct DiagnosisInterval: Sendable, Identifiable {
     let id: Int
     let elapsed: Double
     let cpu: Double?
+    var systemCPU: Double?
     let pressure: Int?
     let swap: DiagnosisSwap?
     let occupied: Double?

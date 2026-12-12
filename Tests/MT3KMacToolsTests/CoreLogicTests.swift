@@ -496,7 +496,7 @@ struct SystemMetricsCacheTests {
         var secondStarted = false
         let second = Task {
             secondStarted = true
-            return await cache.value(maxAge: 0, capture: capture)
+            return await cache.value(maxAge: 60, capture: capture)
         }
         while !secondStarted { await Task.yield() }
         releaseCapture?.resume()
@@ -506,6 +506,27 @@ struct SystemMetricsCacheTests {
         #expect(await cache.value(maxAge: 60, capture: capture) == 1)
         #expect(await cache.value(maxAge: 0, capture: capture) == 2)
         #expect(captures == 2)
+    }
+
+    @Test("Una lectura sin caché no hereda una captura anterior")
+    @MainActor func zeroAgeStartsFresh() async {
+        let cache = SystemMetricsCollector.MetricCache<Int>()
+        var release: CheckedContinuation<Void, Never>?
+        let hold: @MainActor @Sendable () async -> Int = {
+            await withCheckedContinuation { release = $0 }
+            return 1
+        }
+        let old = Task { await cache.value(maxAge: 60, capture: hold) }
+        while release == nil { await Task.yield() }
+        let unblock = Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            release?.resume()
+        }
+        let fresh = await cache.value(maxAge: 0) { 2 }
+        await unblock.value
+        #expect(await old.value == 1)
+        #expect(fresh == 2)
+        #expect(await cache.value(maxAge: 0) { 3 } == 3)
     }
 
     @Test("También cachea lecturas opcionales no disponibles")
