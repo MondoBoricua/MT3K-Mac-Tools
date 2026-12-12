@@ -31,6 +31,9 @@ final class MenuBarBridge: ObservableObject {
     @Published var processCount: Int = 0
     @Published var batteryCycles: Int = 0
     @Published var brewOutdatedCount: Int = 0
+    /// El último chequeo de `brew outdated` falló (o el JSON vino truncado):
+    /// NO equivale a "0 actualizaciones"; el conteo anterior se conserva.
+    @Published var brewOutdatedFailed: Bool = false
     @Published var gpuUsagePercent: Double = .nan
     @Published var gpuRendererPercent: Double = .nan
     @Published var gpuTilerPercent: Double = .nan
@@ -363,13 +366,23 @@ final class MenuBarBridge: ObservableObject {
             let brew = "/opt/homebrew/bin/brew"
             guard FileManager.default.isExecutableFile(atPath: brew) else { return }
             let env = ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1"]
-            let formulae = (try? await runShell(executable: brew, args: ["outdated", "--quiet"], extraEnv: env)) ?? ""
-            let casks = (try? await runShell(executable: brew, args: ["outdated", "--cask", "--quiet"], extraEnv: env)) ?? ""
+            // Una sola llamada --json --greedy (misma política que el panel Apps),
+            // parseada por el contador compartido BrewOutdated. Antes `outdated
+            // --quiet` ya incluía los casks y el pase `--cask` los sumaba dos veces.
+            let raw = (try? await runShell(executable: brew,
+                                           args: ["outdated", "--json", "--greedy"],
+                                           extraEnv: env)) ?? ""
             guard !Task.isCancelled else { return }
             guard !self.brewCheckInvalidated else { return }
             self.brewOutdatedCheckedAt = Date()
-            self.brewOutdatedCount = formulae.split(whereSeparator: \.isNewline).count
-                + casks.split(whereSeparator: \.isNewline).count
+            if let count = BrewOutdated.count(fromJSON: Data(raw.utf8)) {
+                self.brewOutdatedCount = count
+                self.brewOutdatedFailed = false
+            } else {
+                // Fallo de brew o JSON truncado: NO es "0 actualizaciones"; se
+                // conserva el conteo anterior y se marca el error.
+                self.brewOutdatedFailed = true
+            }
         }
     }
 

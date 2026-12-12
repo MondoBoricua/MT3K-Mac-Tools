@@ -85,3 +85,67 @@ struct BatteryProbeParserTests {
         #expect(probe?.hasModernControl == true)
     }
 }
+
+@Suite("Homebrew: parser y conteo de outdated (JSON v2)")
+struct BrewOutdatedTests {
+    private let oneFormulaOneCask = """
+    {"formulae":[{"name":"wget","installed_versions":["1.21"],"current_version":"1.22","pinned":false,"pinned_version":null}],
+     "casks":[{"name":"firefox","installed_versions":["160.0"],"current_version":"161.0","pinned":false,"pinned_version":null}]}
+    """
+
+    @Test("Una fórmula + un cask cuentan 2, no 3")
+    func countsFormulaPlusCaskAsTwo() {
+        let entries = BrewOutdated.entries(fromJSON: Data(oneFormulaOneCask.utf8))
+        #expect(entries?.count == 2)
+        #expect(BrewOutdated.count(fromJSON: Data(oneFormulaOneCask.utf8)) == 2)
+        #expect(entries?.contains(BrewOutdatedEntry(kind: .formula, token: "wget")) == true)
+        #expect(entries?.contains(BrewOutdatedEntry(kind: .cask, token: "firefox")) == true)
+    }
+
+    @Test("Fórmula y cask con el mismo nombre no se funden (clave tipo + token)")
+    func keepsFormulaAndCaskDistinct() {
+        let json = """
+        {"formulae":[{"name":"speedtest"}],"casks":[{"name":"speedtest"}]}
+        """
+        #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == 2)
+    }
+
+    @Test("Duplicados del mismo tipo se eliminan")
+    func deduplicatesSameKind() {
+        let json = """
+        {"formulae":[{"name":"wget"},{"name":"wget"}],"casks":[]}
+        """
+        #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == 1)
+    }
+
+    @Test("JSON vacío válido cuenta 0 actualizaciones")
+    func countsEmptyAsZero() {
+        let json = """
+        {"formulae":[],"casks":[]}
+        """
+        #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == 0)
+    }
+
+    @Test("Un fallo de brew no cuenta como 0: el parser devuelve nil")
+    func rejectsMalformedJSON() {
+        #expect(BrewOutdated.count(fromJSON: Data("ok".utf8)) == nil)
+        #expect(BrewOutdated.count(fromJSON: Data("".utf8)) == nil)
+        #expect(BrewOutdated.entries(fromJSON: Data("Error: fetch failed".utf8)) == nil)
+    }
+
+    @Test("JSON truncado (arreglo faltante) devuelve nil")
+    func rejectsTruncatedJSON() {
+        let json = """
+        {"formulae":[{"name":"wget"}]}
+        """
+        #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == nil)
+    }
+
+    @Test("Casks viejos con \"token\" también se aceptan")
+    func acceptsLegacyCaskToken() {
+        let json = """
+        {"formulae":[{"name":"wget"}],"casks":[{"token":"firefox"}]}
+        """
+        #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == 2)
+    }
+}

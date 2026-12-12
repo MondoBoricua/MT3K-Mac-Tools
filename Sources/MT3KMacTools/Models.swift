@@ -36,6 +36,56 @@ final class LogStore: ObservableObject {
     func clear() { entries.removeAll() }
 }
 
+// MARK: - Brew outdated (formato JSON v2 compartido por menu bar y panel Apps)
+
+/// Un paquete desactualizado según `brew outdated --json`. La identidad es
+/// tipo + token: una fórmula y un cask con el mismo nombre no se funden.
+struct BrewOutdatedEntry: Hashable, Sendable {
+    enum Kind: String, Sendable { case formula, cask }
+    let kind: Kind
+    let token: String
+}
+
+enum BrewOutdated {
+    private struct Payload: Decodable {
+        struct Row: Decodable {
+            let name: String?
+            let token: String?
+        }
+        let formulae: [Row]?
+        let casks: [Row]?
+    }
+
+    /// Parsea la salida de `brew outdated --json`. Devuelve nil si el JSON no es
+    /// válido o le faltan los dos arreglos (respuesta truncada o error de brew):
+    /// un fallo nunca se cuenta como "0 actualizaciones". Los duplicados se
+    /// eliminan por clave tipo + token.
+    static func entries(fromJSON data: Data) -> [BrewOutdatedEntry]? {
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let formulae = payload.formulae,
+              let casks = payload.casks else { return nil }
+        var seen = Set<String>()
+        var entries: [BrewOutdatedEntry] = []
+        func append(_ kind: BrewOutdatedEntry.Kind, _ row: Payload.Row) {
+            // Homebrew reciente usa "name" en ambos arreglos; "token" era la clave
+            // de los casks en versiones viejas del JSON v2.
+            let token = row.name ?? row.token ?? ""
+            guard !token.isEmpty else { return }
+            if seen.insert("\(kind.rawValue)/\(token)").inserted {
+                entries.append(BrewOutdatedEntry(kind: kind, token: token))
+            }
+        }
+        formulae.forEach { append(.formula, $0) }
+        casks.forEach { append(.cask, $0) }
+        return entries
+    }
+
+    /// Conteo único compartido por el badge del menu bar y el panel Apps.
+    static func count(fromJSON data: Data) -> Int? {
+        entries(fromJSON: data)?.count
+    }
+}
+
 // MARK: - Brew preflight state
 
 @MainActor
@@ -46,7 +96,10 @@ final class BrewState: ObservableObject {
     @Published var nodePath: String = ""
     @Published var isRefreshing: Bool = false
     @Published var installedPackages: Set<String> = []
-    @Published var outdatedPackages: Set<String> = []
+    @Published var outdatedPackages: Set<BrewOutdatedEntry> = []
+    /// El último chequeo de `brew outdated` falló (o el JSON vino truncado):
+    /// NO equivale a "0 actualizaciones"; el conteo anterior se conserva.
+    @Published var outdatedCheckFailed: Bool = false
     /// Nombres de los bundles en /Applications. Se lee una vez por refresh para que
     /// las filas del catálogo no consulten el disco en cada render.
     @Published var applications: Set<String> = []
@@ -83,12 +136,27 @@ final class BrewState: ObservableObject {
         nodePath = n
         nodeInstalled = !n.isEmpty
         installedPackages = brewInstalled ? await detectInstalled(brewPath: b) : []
-        outdatedPackages = brewInstalled ? await detectOutdated(brewPath: b) : []
+        if let outdated = await detectOutdated(brewPath: b) {
+            outdatedPackages = outdated
+            outdatedCheckFailed = false
+        } else {
+            // Fallo de brew o JSON truncado: se conserva el conteo anterior y se marca.
+            outdatedCheckFailed = true
+        }
     }
 
     func isOutdated(_ method: InstallMethod) -> Bool {
         guard let name = method.brewPackageName else { return false }
-        return outdatedPackages.contains(name) || outdatedPackages.contains(name.components(separatedBy: "/").last ?? name)
+        let kind: BrewOutdatedEntry.Kind
+        switch method {
+        case .brewCask: kind = .cask
+        case .brewFormula: kind = .formula
+        default: return false
+        }
+        let aliases = [name, name.components(separatedBy: "/").last ?? name]
+        return aliases.contains { alias in
+            outdatedPackages.contains(BrewOutdatedEntry(kind: kind, token: alias))
+        }
     }
 
     func isInstalled(_ method: InstallMethod) -> Bool {
@@ -107,18 +175,18 @@ final class BrewState: ObservableObject {
         return FileManager.default.isExecutableFile(atPath: out) ? out : ""
     }
 
-    private nonisolated func detectOutdated(brewPath: String) async -> Set<String> {
-        guard !brewPath.isEmpty else { return [] }
-        let command = """
-        HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 "\(brewPath)" outdated --formula --quiet 2>/dev/null || true
-        HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 "\(brewPath)" outdated --cask --greedy --quiet 2>/dev/null || true
-        """
-        let output = (try? await runShell(executable: "/bin/zsh", args: ["-lc", command])) ?? ""
-        let names = output
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return Set(names)
+    private nonisolated func detectOutdated(brewPath: String) async -> Set<BrewOutdatedEntry>? {
+        guard !brewPath.isEmpty else { return nil }
+        // Una sola llamada --json --greedy: la misma política del badge del menu
+        // bar. Antes eran dos pases en texto plano que además duplicaban los casks
+        // en el badge (`outdated --quiet` ya incluía los casks).
+        let output = (try? await runShell(executable: brewPath,
+            args: ["outdated", "--json", "--greedy"],
+            extraEnv: ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1"])) ?? ""
+        guard !output.isEmpty, let entries = BrewOutdated.entries(fromJSON: Data(output.utf8)) else {
+            return nil
+        }
+        return Set(entries)
     }
 
     private nonisolated func detectInstalled(brewPath: String) async -> Set<String> {
