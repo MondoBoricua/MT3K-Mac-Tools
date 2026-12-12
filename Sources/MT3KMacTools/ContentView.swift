@@ -94,17 +94,7 @@ struct ContentView: View {
                     Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")").font(.caption2).foregroundColor(Theme.textSecondary)
                 }
             }
-            if let version = updates.availableVersion {
-                Button {
-                    NSWorkspace.shared.open(UpdateChecker.downloadURL)
-                } label: {
-                    Label("v\(version) disponible", systemImage: "arrow.down.circle.fill")
-                        .font(.caption)
-                        .foregroundColor(Theme.amber)
-                }
-                .buttonStyle(.plain)
-                .help("Hay una versión más nueva. Abre la página de descarga.")
-            }
+            UpdateNotice()
         }
         .padding(.bottom, 8)
     }
