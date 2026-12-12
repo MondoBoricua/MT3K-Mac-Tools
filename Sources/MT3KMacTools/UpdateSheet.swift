@@ -63,7 +63,7 @@ private struct UpdateSheet: View {
         }
         .frame(width: 440, alignment: .leading)
         .padding(24)
-        .interactiveDismissDisabled(model.phase.busy)
+        .interactiveDismissDisabled(!model.phase.canDismiss)
         .task { await model.checkSignature() }
     }
 
@@ -84,10 +84,10 @@ private struct UpdateSheet: View {
             if case .downloading = model.phase {
                 Button("Cancelar descarga") { model.cancel() }
                     .keyboardShortcut(.cancelAction)
-            } else if !model.phase.busy {
+            } else if model.phase.canDismiss {
                 Button("Cerrar") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                if action == .install {
+                if action == .install && !model.phase.busy {
                     Button("Instalar y reiniciar") { model.install(release) }
                         .buttonStyle(.borderedProminent)
                 } else if action == .patreon {
@@ -112,7 +112,7 @@ private struct UpdateSheet: View {
             }
         case .verifying: ProgressView("Verificando la actualización…")
         case .installing: ProgressView("Instalando…")
-        case .restarting: ProgressView("Reiniciando…")
+        case .restarting: Text("Actualización instalada. Si no se reinicia en un minuto, cierra y abre la app.")
         case let .failed(message):
             Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.amber)
         }

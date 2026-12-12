@@ -45,6 +45,7 @@ final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         guard UpdatePolicy.allows(request.url) else {
             failure = .host
             completionHandler(nil)
+            task.cancel()
             return
         }
         completionHandler(request)

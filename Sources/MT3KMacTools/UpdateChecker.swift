@@ -46,7 +46,7 @@ final class UpdateChecker: ObservableObject {
 
 @MainActor @Observable
 final class UpdateFeed {
-    private let latestURL = URL(string: "https://api.github.com/repos/MondoBoricua/MT3K-Mac-Tools/releases/latest")!
+    private let latestURL = URL(string: "https://api.github.com/repos/\(UpdatePolicy.repository)/releases/latest")!
     private let defaults = UserDefaults.standard
     private let cacheKey = "updateCheckRelease"
     private let lastCheckKey = "updateCheckLastDate"
@@ -116,8 +116,12 @@ final class UpdateFeed {
               Bundle.main.bundleURL.pathExtension == "app",
               await notifications.authorize(), enabled, !Task.isCancelled else { return }
         if await notifications.post(version: release.id) {
-            defaults.set(sent + [release.id], forKey: notifiedKey)
+            defaults.set(Self.history(sent, adding: release.id), forKey: notifiedKey)
         }
+    }
+
+    nonisolated static func history(_ versions: [String], adding version: String) -> [String] {
+        Array(versions.suffix(31)) + [version]
     }
 
     nonisolated static func shouldNotify(_ version: String, current: String, sent: [String], enabled: Bool) -> Bool {

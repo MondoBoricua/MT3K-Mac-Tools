@@ -7,7 +7,7 @@ struct UpdateInstallerTests {
     private let identity = UpdateIdentity(bundleID: "org.example.tools", teamID: "TEST123456", version: "1.2")
     private let name = "MT3K-Mac-Tools-v1.3-arm64.zip"
 
-    private func release(url: String = "https://github.com/org/tools/releases/download/v1.3/tools.zip") throws -> UpdateRelease {
+    private func release(url: String = "https://github.com/MondoBoricua/MT3K-Mac-Tools/releases/download/v1.3/tools.zip") throws -> UpdateRelease {
         let json = """
         {"tag_name":"v1.3","body":"**Nuevo**","assets":[
           {"name":"otro-arm64.zip","browser_download_url":"https://github.com/otro.zip"},
@@ -40,7 +40,10 @@ struct UpdateInstallerTests {
 
     @Test("Rechaza el mismo nombre en HTTP o un dominio ajeno", arguments: [
         "http://github.com/file", "https://github.com.example.org/file", "https://example.org/file",
-        "https://github.com@evil.example/file", "https://github.com:8080/file"
+        "https://github.com@evil.example/file", "https://github.com:8080/file",
+        "https://github.com/org/tools/releases/download/v1.3/tools.zip",
+        "https://github.com/MondoBoricua/MT3K-Mac-Tools/releases/download/%2e%2e/tools.zip",
+        "https://objects.githubusercontent.com/MondoBoricua/MT3K-Mac-Tools/releases/download/v1.3/f.zip"
     ])
     func badAsset(_ url: String) throws {
         let update = try release(url: url)
@@ -60,7 +63,8 @@ struct UpdateInstallerTests {
     func sizeLimit() async throws {
         try UpdatePolicy.checkSize(200_000_000)
         #expect(throws: UpdateError.size) { try UpdatePolicy.checkSize(200_000_001) }
-        let asset = UpdateRelease.Asset(name: name, browser_download_url: "https://github.com/a", size: 200_000_001)
+        let url = try #require(release().installer?.browser_download_url)
+        let asset = UpdateRelease.Asset(name: name, browser_download_url: url, size: 200_000_001)
         let root = try UpdateInstaller.privateDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appending(path: "unwritten.zip")
@@ -111,6 +115,8 @@ struct UpdateInstallerTests {
         #expect(UpdatePhase.verifying.next(failed).next(downloading) == downloading)
         #expect(UpdatePhase.installing.next(.idle) == .installing)
         #expect(UpdatePhase.restarting.next(downloading) == .restarting)
+        #expect(UpdatePhase.restarting.canDismiss && UpdatePhase.restarting.busy)
+        #expect(!UpdatePhase.installing.canDismiss)
     }
 
     @Test("Un ZIP de ditto con una app sin firmar falla en Security sin tocar el destino")

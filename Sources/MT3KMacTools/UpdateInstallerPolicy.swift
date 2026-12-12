@@ -9,7 +9,7 @@ struct UpdateRelease: Codable, Identifiable, Sendable {
         var downloadURL: URL? {
             guard name.hasPrefix("MT3K-Mac-Tools-"), name.hasSuffix("-arm64.zip"),
                   !name.contains("/"), let url = URL(string: browser_download_url),
-                  UpdatePolicy.allows(url) else { return nil }
+                  UpdatePolicy.allowsAsset(url) else { return nil }
             return url
         }
     }
@@ -36,7 +36,21 @@ struct UpdateRelease: Codable, Identifiable, Sendable {
 }
 
 enum UpdatePolicy {
+    static let repository = "MondoBoricua/MT3K-Mac-Tools"
     static let maximumBytes: Int64 = 200_000_000
+    static let maximumExpandedBytes = 1_000_000_000
+
+    static func allowsAsset(_ url: URL) -> Bool {
+        guard allows(url), url.host?.lowercased() == "github.com" else { return false }
+        let path = url.path(percentEncoded: true)
+        let prefix = "/\(repository)/releases/download/"
+        guard path.hasPrefix(prefix) else { return false }
+        let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts.allSatisfy {
+            guard let value = String($0).removingPercentEncoding else { return false }
+            return !value.isEmpty && value != "." && value != ".." && !value.contains("/") && !value.contains("\\")
+        }
+    }
 
     static func allows(_ url: URL?) -> Bool {
         guard let url, url.scheme?.lowercased() == "https",
@@ -83,6 +97,8 @@ enum UpdatePhase: Equatable, Sendable {
     case restarting
     case failed(String)
 
+    var canDismiss: Bool { !busy || self == .restarting }
+
     var busy: Bool {
         switch self {
         case .idle, .failed: false
@@ -108,6 +124,7 @@ enum UpdateError: String, LocalizedError {
     case download = "No se pudo descargar el archivo completo. Vuelve a intentarlo."
     case size = "El tamaño del archivo no es válido o supera los 200 MB."
     case archive = "El ZIP debe contener una sola app válida en la raíz."
+    case expansion = "El contenido del ZIP supera 1 GB. Se canceló la extracción."
     case identifier = "El identificador de la app no coincide."
     case version = "La versión no coincide con el release o no es más reciente."
     case signature = "La firma de la app no es válida o pertenece a otro equipo."
@@ -115,8 +132,8 @@ enum UpdateError: String, LocalizedError {
     case location = "Mueve la app a /Applications y vuelve a intentarlo"
     case disk = "No se pudo guardar la actualización. Comprueba el espacio y los permisos."
     case quarantine = "No se pudo quitar la cuarentena de la copia verificada."
-    case replace = "No se pudo sustituir la app. Se restauró la versión anterior."
-    case restore = "No se pudo restaurar la app. Recupera la versión anterior de la Papelera."
+    case replace = "No se pudo sustituir la app. Se conservó la versión anterior."
+    case restore = "No se pudo deshacer el intercambio. Se conservó la carpeta de recuperación."
     case restart = "No se pudo preparar el reinicio de la app."
     case changed = "La app instalada cambió. Vuelve a abrirla antes de actualizar."
 
