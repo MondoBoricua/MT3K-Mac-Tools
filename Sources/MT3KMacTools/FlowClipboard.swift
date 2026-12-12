@@ -32,65 +32,43 @@ enum FlowClipboardRestore {
     }
 }
 
-/// Copia en memoria del contenido COMPLETO del portapapeles mientras dura la
-/// operación de pegado de Flow: todos los elementos y sus tipos (imágenes,
-/// texto enriquecido, varios elementos), no sólo el texto plano. Un tipo que no
-/// dé data (o texto declarado perezosamente) se captura con su string como
-/// UTF-8; lo que no se pueda leer ni reescribir se documenta como pérdida
-/// parcial (mejor esfuerzo: se conserva el resto).
-struct FlowClipboardSnapshot: Equatable {
-    private struct Item: Equatable {
-        let dataByType: [NSPasteboard.PasteboardType: Data]
-    }
+/// Materializa todos los tipos, en orden, antes de tocar el portapapeles.
+/// Una lista vacía es válida. Si falta un elemento o tipo, se aborta el pegado.
+@MainActor
+struct FlowClipboardSnapshot {
+    let items: [NSPasteboardItem]
 
-    private let items: [Item]
-
-    init(items: [[NSPasteboard.PasteboardType: Data]]) {
-        self.items = items.map(Item.init(dataByType:))
-    }
-
-    /// Lee el portapapeles actual (sólo desde el MainActor: AppKit).
-    @MainActor init(from pasteboard: FlowPasteboard) {
-        self.init(items: Self.readItems(from: pasteboard.pasteboardItems ?? []))
-    }
-
-    /// Lectura testeable: data si el elemento la da; para texto declarado
-    /// perezosamente, el string como UTF-8.
-    @MainActor static func readItems(from source: [NSPasteboardItem]) -> [[NSPasteboard.PasteboardType: Data]] {
-        source.map { item in
-            var dataByType: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
+    init?(from pasteboard: FlowPasteboard) {
+        guard let source = pasteboard.pasteboardItems else { return nil }
+        var copies: [NSPasteboardItem] = []
+        for item in source {
+            let types = item.types
+            guard !types.isEmpty else { return nil }
+            let copy = NSPasteboardItem()
+            for type in types {
                 if let data = item.data(forType: type) {
-                    dataByType[type] = data
+                    guard copy.setData(data, forType: type) else { return nil }
                 } else if type == .string, let text = item.string(forType: type) {
-                    dataByType[type] = Data(text.utf8)
+                    guard copy.setString(text, forType: type) else { return nil }
+                } else {
+                    return nil
                 }
             }
-            return dataByType.filter { !$0.value.isEmpty }
+            copies.append(copy)
         }
+        items = copies
     }
 
-    /// No había nada (o nada legible) que devolver después del pegado.
-    var isEmpty: Bool {
-        items.allSatisfy { $0.dataByType.isEmpty }
-    }
-
-    /// Devuelve la instantánea al portapapeles (mejor esfuerzo; sólo MainActor):
-    /// cada elemento se vuelve a publicar con sus tipos; el tipo que no se pueda
-    /// escribir se pierde sin romper el resto.
-    @MainActor func write(to pasteboard: FlowPasteboard) {
-        pasteboard.clearContents()
-        let objects: [any NSPasteboardWriting] = items.compactMap { item -> NSPasteboardItem? in
-            let fresh = NSPasteboardItem()
-            var wroteAny = false
-            for (type, data) in item.dataByType {
-                if fresh.setData(data, forType: type) { wroteAny = true }
-            }
-            return wroteAny ? fresh : nil
+    /// Si el servidor rechaza la escritura, reintenta una vez solo mientras
+    /// la generación siga siendo la que acabamos de vaciar.
+    func write(to pasteboard: FlowPasteboard) -> Bool {
+        let generation = pasteboard.clearContents()
+        guard !items.isEmpty else { return true }
+        for _ in 0..<2 {
+            guard pasteboard.changeCount == generation else { return false }
+            if pasteboard.writeObjects(items) { return true }
         }
-        if !objects.isEmpty {
-            pasteboard.writeObjects(objects)
-        }
+        return false
     }
 }
 
@@ -100,7 +78,7 @@ struct FlowClipboardSnapshot: Equatable {
 /// generación sin descartar la copia inicial).
 @MainActor
 final class FlowClipboardCoordinator {
-    struct PendingRestore: Equatable {
+    struct PendingRestore {
         let snapshot: FlowClipboardSnapshot
         let generation: Int
     }
@@ -109,6 +87,7 @@ final class FlowClipboardCoordinator {
     /// Retardo antes de restaurar (900 ms en producción; corto en tests).
     var restoreDelay: Duration = .milliseconds(900)
     private(set) var pending: PendingRestore?
+    var onRestoreFailure: (() -> Void)?
     private var restoreTask: Task<Void, Never>?
 
     init(pasteboard: FlowPasteboard = NSPasteboard.general) {
@@ -127,7 +106,8 @@ final class FlowClipboardCoordinator {
             snapshot = pending.snapshot
         } else {
             pending = nil
-            snapshot = FlowClipboardSnapshot(from: pasteboard)
+            guard let captured = FlowClipboardSnapshot(from: pasteboard) else { return nil }
+            snapshot = captured
         }
 
         // La materialización de datos diferidos puede coincidir con una copia ajena.
@@ -170,6 +150,6 @@ final class FlowClipboardCoordinator {
             ourChangeCount: generation,
             currentChangeCount: pasteboard.changeCount,
             cancelled: false) else { return }
-        pending.snapshot.write(to: pasteboard)
+        if !pending.snapshot.write(to: pasteboard) { onRestoreFailure?() }
     }
 }

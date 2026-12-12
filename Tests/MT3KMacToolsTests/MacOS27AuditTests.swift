@@ -44,6 +44,10 @@ private final class FlowPasteboardDouble: FlowPasteboard {
     var shouldFailSetString = false
     var copyDuringRead = false
     var copyDuringSet = false
+    var unavailable = false
+    var failuresRemaining = 0
+    var orderedItem: NSPasteboardItem?
+    var writtenTypes: [NSPasteboard.PasteboardType] = []
 
     /// Texto plano del primer elemento con tipo .string (conveniencia para asserts).
     var text: String? {
@@ -70,6 +74,8 @@ private final class FlowPasteboardDouble: FlowPasteboard {
     }
 
     var pasteboardItems: [NSPasteboardItem]? {
+        if unavailable { return nil }
+        if let orderedItem { return [orderedItem] }
         defer { if copyDuringRead { foreignWrite("B") } }
         return items.map { dataByType in
             let item = NSPasteboardItem()
@@ -96,6 +102,11 @@ private final class FlowPasteboardDouble: FlowPasteboard {
     }
 
     func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
+        if failuresRemaining > 0 {
+            failuresRemaining -= 1
+            return false
+        }
+        writtenTypes = (objects.first as? NSPasteboardItem)?.types ?? []
         items = objects.compactMap { object in
             guard let item = object as? NSPasteboardItem else { return nil }
             var dataByType: [NSPasteboard.PasteboardType: Data] = [:]
@@ -219,30 +230,84 @@ struct FlowClipboardCoordinatorTests {
         #expect(double.text == "A")   // la copia original vuelve igualmente
     }
 
+    @Test func unreadableClipboardAbortsPaste() {
+        let double = FlowPasteboardDouble()
+        double.seed("original")
+        double.unavailable = true
+        #expect(makeCoordinator(double).writeForPaste("D") == nil)
+        #expect(double.text == "original")
+    }
+
+    @Test func preservesEmptyMarkersAndOrder() async throws {
+        let double = FlowPasteboardDouble()
+        let marker = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        let original = NSPasteboardItem()
+        #expect(original.setData(Data(), forType: marker))
+        #expect(original.setString("A", forType: .string))
+        double.orderedItem = original
+        let coordinator = makeCoordinator(double)
+        #expect(coordinator.writeForPaste("D") != nil)
+        coordinator.scheduleRestore()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(double.writtenTypes == original.types)
+        #expect(double.items.first?[marker] == Data())
+        #expect(double.text == "A")
+    }
+
+    @Test func retriesFailedRestoreWhileStillOwner() async throws {
+        let double = FlowPasteboardDouble()
+        double.seed("original")
+        double.failuresRemaining = 1
+        let coordinator = makeCoordinator(double)
+        #expect(coordinator.writeForPaste("D") != nil)
+        coordinator.scheduleRestore()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(double.text == "original")
+    }
+
     @Test("Snapshot y reescritura en el doble conservan el texto")
-    func snapshotRoundTrip() {
+    func snapshotRoundTrip() throws {
         let double = FlowPasteboardDouble()
         double.seed("texto del usuario")
-        let snapshot = FlowClipboardSnapshot(from: double)
-        #expect(!snapshot.isEmpty)
+        let snapshot = try #require(FlowClipboardSnapshot(from: double))
+        #expect(!snapshot.items.isEmpty)
 
         _ = double.clearContents()
-        snapshot.write(to: double)
+        #expect(snapshot.write(to: double))
         #expect(double.text == "texto del usuario")
     }
 
-    @Test("readItems captura data de tipos no-texto y el string como UTF-8")
-    func readItemsCapturesDataAndStrings() {
-        let png = Data([0x89, 0x50, 0x4E, 0x47])   // firma PNG
+    @Test func isolatedPasteboardRoundTrip() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let marker = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         let item = NSPasteboardItem()
-        #expect(item.setData(png, forType: .png))
-        #expect(item.setString("hola", forType: .string))
+        #expect(item.setData(Data(), forType: marker))
+        #expect(item.setString("original", forType: .string))
+        #expect(board.writeObjects([item]))
+        let types = board.pasteboardItems?.first?.types
+        let coordinator = FlowClipboardCoordinator(pasteboard: board)
+        coordinator.restoreDelay = .milliseconds(10)
+        #expect(coordinator.writeForPaste("D") != nil)
+        coordinator.scheduleRestore()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(board.string(forType: .string) == "original")
+        #expect(board.pasteboardItems?.first?.types == types)
+        #expect(board.data(forType: marker) == Data())
+    }
 
-        let items = FlowClipboardSnapshot.readItems(from: [item])
-
-        #expect(items.count == 1)
-        #expect(items[0][.png] == png)
-        #expect(String(data: items[0][.string] ?? Data(), encoding: .utf8) == "hola")
+    @Test func repeatedRestoreFailureIsReported() async throws {
+        let double = FlowPasteboardDouble()
+        double.seed("original")
+        double.failuresRemaining = 2
+        let coordinator = makeCoordinator(double)
+        var failed = false
+        coordinator.onRestoreFailure = { failed = true }
+        #expect(coordinator.writeForPaste("D") != nil)
+        coordinator.scheduleRestore()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(failed)
+        #expect(coordinator.pending == nil)
     }
 
     @Test("La restauración conserva imagen, texto enriquecido y varios elementos")

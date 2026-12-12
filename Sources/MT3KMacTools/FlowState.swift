@@ -624,6 +624,9 @@ final class FlowState: ObservableObject {
     /// portapapeles se perdió (falló la escritura o una copia ajena nos ganó
     /// entre la escritura y el chequeo): en ese caso NO se pega nada.
     private func paste(_ text: String, targetPID: pid_t?) -> Bool {
+        clipboardCoordinator.onRestoreFailure = { [weak self] in
+            self?.status = "No pude restaurar el contenido anterior del portapapeles."
+        }
         guard clipboardCoordinator.writeForPaste(text) != nil else { return false }
 
         let source = CGEventSource(stateID: .hidSystemState)
