@@ -87,6 +87,33 @@ enum BrewOutdated {
     static func count(fromJSON data: Data) -> Int? {
         entries(fromJSON: data)?.count
     }
+
+    /// Corre un comando y devuelve SOLO su stdout. `runShell` une stdout y stderr
+    /// en el mismo pipe, así que un aviso de brew en stderr cortaba el JSON y el
+    /// chequeo entero fallaba; aquí stderr se ignora (el stream ya lo separa y
+    /// drena concurrentemente) y un exit != 0 devuelve nil.
+    static func runStdout(executable: String, args: [String], extraEnv: [String: String] = [:]) async -> Data? {
+        var lines: [String] = []
+        do {
+            for try await line in runShellStream(executable: executable, args: args, extraEnv: extraEnv)
+            where !line.isError {
+                lines.append(line.text)
+            }
+        } catch {
+            return nil
+        }
+        guard !lines.isEmpty else { return nil }
+        // Las líneas se reúnen con \n: el JSON v2 de brew es pretty-printed y los
+        // saltos son whitespace válido para el decoder.
+        return Data(lines.joined(separator: "\n").utf8)
+    }
+
+    /// `brew outdated --json --greedy`: una sola llamada, la misma política del
+    /// badge del menu bar y del panel Apps. Devuelve nil si brew falló o no hubo
+    /// salida; los avisos en stderr no invalidan un JSON válido.
+    static func fetchOutdatedJSON(brewPath: String) async -> Data? {
+        await runStdout(executable: brewPath, args: ["outdated", "--json", "--greedy"])
+    }
 }
 
 // MARK: - Brew preflight state
@@ -182,11 +209,10 @@ final class BrewState: ObservableObject {
         guard !brewPath.isEmpty else { return nil }
         // Una sola llamada --json --greedy: la misma política del badge del menu
         // bar. Antes eran dos pases en texto plano que además duplicaban los casks
-        // en el badge (`outdated --quiet` ya incluía los casks).
-        let output = (try? await runShell(executable: brewPath,
-            args: ["outdated", "--json", "--greedy"],
-            extraEnv: ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1"])) ?? ""
-        guard !output.isEmpty, let entries = BrewOutdated.entries(fromJSON: Data(output.utf8)) else {
+        // en el badge (`outdated --quiet` ya incluía los casks). Sólo stdout:
+        // los avisos que brew manda a stderr no invalidan el JSON.
+        guard let json = await BrewOutdated.fetchOutdatedJSON(brewPath: brewPath),
+              let entries = BrewOutdated.entries(fromJSON: json) else {
             return nil
         }
         return Set(entries)

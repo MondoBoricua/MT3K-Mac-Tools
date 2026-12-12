@@ -365,17 +365,14 @@ final class MenuBarBridge: ObservableObject {
             }
             let brew = "/opt/homebrew/bin/brew"
             guard FileManager.default.isExecutableFile(atPath: brew) else { return }
-            let env = ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1"]
             // Una sola llamada --json --greedy (misma política que el panel Apps),
-            // parseada por el contador compartido BrewOutdated. Antes `outdated
-            // --quiet` ya incluía los casks y el pase `--cask` los sumaba dos veces.
-            let raw = (try? await runShell(executable: brew,
-                                           args: ["outdated", "--json", "--greedy"],
-                                           extraEnv: env)) ?? ""
+            // parseada por el contador compartido BrewOutdated y decodificando
+            // SOLO stdout: un aviso de brew en stderr ya no invalida el JSON.
+            let rawData = await BrewOutdated.fetchOutdatedJSON(brewPath: brew)
             guard !Task.isCancelled else { return }
             guard !self.brewCheckInvalidated else { return }
             self.brewOutdatedCheckedAt = Date()
-            if let count = BrewOutdated.count(fromJSON: Data(raw.utf8)) {
+            if let count = rawData.flatMap({ BrewOutdated.count(fromJSON: $0) }) {
                 self.brewOutdatedCount = count
                 self.brewOutdatedFailed = false
             } else {

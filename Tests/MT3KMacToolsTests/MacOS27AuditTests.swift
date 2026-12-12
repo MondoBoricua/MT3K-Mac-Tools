@@ -276,6 +276,37 @@ struct BrewOutdatedTests {
         """
         #expect(BrewOutdated.count(fromJSON: Data(json.utf8)) == 0)
     }
+}
+
+@Suite("Homebrew: stdout y stderr separados al correr brew")
+struct BrewStdoutTests {
+    @Test("Un aviso en stderr no invalida un JSON válido en stdout")
+    func stderrWarningDoesNotInvalidateJSON() async {
+        let data = await BrewOutdated.runStdout(
+            executable: "/bin/sh",
+            args: ["-c", "echo Warning: caskadopt >&2; printf '{\"formulae\":[{\"name\":\"speedtest\"}],\"casks\":[]}'"]
+        )
+        #expect(data != nil)
+        #expect(BrewOutdated.count(fromJSON: data ?? Data()) == 1)
+    }
+
+    @Test("Stdout limpio sigue parseando igual que antes")
+    func cleanStdoutStillParses() async {
+        let data = await BrewOutdated.runStdout(
+            executable: "/bin/sh",
+            args: ["-c", #"printf '{"formulae":[{"name":"wget"}],"casks":[{"name":"firefox"}]}'"#]
+        )
+        #expect(BrewOutdated.count(fromJSON: data ?? Data()) == 2)
+    }
+
+    @Test("Exit != 0 devuelve nil aunque hubiera salida")
+    func failingExitReturnsNil() async {
+        let data = await BrewOutdated.runStdout(
+            executable: "/bin/sh",
+            args: ["-c", "echo '{\"formulae\":[],\"casks\":[]}'; exit 3"]
+        )
+        #expect(data == nil)
+    }
 
     @Test("Casks viejos con \"token\" también se aceptan")
     func acceptsLegacyCaskToken() {
