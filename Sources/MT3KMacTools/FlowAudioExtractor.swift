@@ -39,16 +39,15 @@ enum FlowAudioExtractor {
         }
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("mt3k-flow-file-\(UUID().uuidString).m4a")
-        session.outputURL = output
-        session.outputFileType = .m4a
-        await session.export()
-        if let error = session.error {
+        do {
+            // Exportación async moderna. Sustituye a outputFileType/outputURL +
+            // export() (deprecados en el SDK 27/15.0). `export(to:as:)` está
+            // declarado disponible desde macOS 10.15 con back-deployment, así que
+            // cubre el destino mínimo (macOS 14) sin camino alternativo.
+            try await session.export(to: output, as: .m4a)
+        } catch {
             try? FileManager.default.removeItem(at: output)
             throw error
-        }
-        guard session.status == .completed else {
-            try? FileManager.default.removeItem(at: output)
-            throw session.status == .cancelled ? CancellationError() : ExtractError.exportUnavailable
         }
         let bytes = (try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         return Clip(url: output, durationSecs: duration.isFinite ? duration : 0, bytes: bytes)
