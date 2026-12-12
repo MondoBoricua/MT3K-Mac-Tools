@@ -7,9 +7,11 @@ import AppKit
 @MainActor
 protocol FlowPasteboard: AnyObject {
     var changeCount: Int { get }
+    var pasteboardItems: [NSPasteboardItem]? { get }
     func string(forType type: NSPasteboard.PasteboardType) -> String?
     func clearContents() -> Int
     func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool
+    func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool
 }
 
 extension NSPasteboard: FlowPasteboard {}
@@ -30,29 +32,64 @@ enum FlowClipboardRestore {
     }
 }
 
-/// Copia en memoria de lo que el usuario tenía en el portapapeles mientras dura
-/// la operación de pegado de Flow.
+/// Copia en memoria del contenido COMPLETO del portapapeles mientras dura la
+/// operación de pegado de Flow: todos los elementos y sus tipos (imágenes,
+/// texto enriquecido, varios elementos), no sólo el texto plano. Un tipo que no
+/// dé data (o texto declarado perezosamente) se captura con su string como
+/// UTF-8; lo que no se pueda leer ni reescribir se documenta como pérdida
+/// parcial (mejor esfuerzo: se conserva el resto).
 struct FlowClipboardSnapshot: Equatable {
-    let text: String?
+    private struct Item: Equatable {
+        let dataByType: [NSPasteboard.PasteboardType: Data]
+    }
 
-    init(text: String?) {
-        self.text = text
+    private let items: [Item]
+
+    init(items: [[NSPasteboard.PasteboardType: Data]]) {
+        self.items = items.map(Item.init(dataByType:))
     }
 
     /// Lee el portapapeles actual (sólo desde el MainActor: AppKit).
     @MainActor init(from pasteboard: FlowPasteboard) {
-        self.init(text: pasteboard.string(forType: .string))
+        self.init(items: Self.readItems(from: pasteboard.pasteboardItems ?? []))
     }
 
+    /// Lectura testeable: data si el elemento la da; para texto declarado
+    /// perezosamente, el string como UTF-8.
+    @MainActor static func readItems(from source: [NSPasteboardItem]) -> [[NSPasteboard.PasteboardType: Data]] {
+        source.map { item in
+            var dataByType: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    dataByType[type] = data
+                } else if type == .string, let text = item.string(forType: type) {
+                    dataByType[type] = Data(text.utf8)
+                }
+            }
+            return dataByType.filter { !$0.value.isEmpty }
+        }
+    }
+
+    /// No había nada (o nada legible) que devolver después del pegado.
     var isEmpty: Bool {
-        (text ?? "").isEmpty
+        items.allSatisfy { $0.dataByType.isEmpty }
     }
 
-    /// Devuelve la instantánea al portapapeles (mejor esfuerzo; sólo MainActor).
+    /// Devuelve la instantánea al portapapeles (mejor esfuerzo; sólo MainActor):
+    /// cada elemento se vuelve a publicar con sus tipos; el tipo que no se pueda
+    /// escribir se pierde sin romper el resto.
     @MainActor func write(to pasteboard: FlowPasteboard) {
         pasteboard.clearContents()
-        if let text {
-            pasteboard.setString(text, forType: .string)
+        let objects: [any NSPasteboardWriting] = items.compactMap { item -> NSPasteboardItem? in
+            let fresh = NSPasteboardItem()
+            var wroteAny = false
+            for (type, data) in item.dataByType {
+                if fresh.setData(data, forType: type) { wroteAny = true }
+            }
+            return wroteAny ? fresh : nil
+        }
+        if !objects.isEmpty {
+            pasteboard.writeObjects(objects)
         }
     }
 }

@@ -36,22 +36,28 @@ struct FlowClipboardRestoreTests {
 }
 
 /// Doble de portapapeles para probar la restauración sin tocar NSPasteboard.
-/// Puede intercalar una escritura ajena ("otra app copió B") justo en la lectura
-/// de changeCount que hace el chequeo de propiedad.
+/// Almacena elementos como diccionarios tipo→data y puede intercalar una
+/// escritura ajena ("otra app copió B") justo en la lectura de changeCount que
+/// hace el chequeo de propiedad.
 @MainActor
 private final class FlowPasteboardDouble: FlowPasteboard {
     private(set) var count = 0
-    private(set) var text: String?
+    private(set) var items: [[NSPasteboard.PasteboardType: Data]] = []
     /// Si está activo, la PRÓXIMA lectura de changeCount intercala una copia
     /// ajena de "B" (generación nueva + contenido nuevo) antes de responder.
     var foreignWriteOnNextChangeCountRead = false
     var shouldFailSetString = false
 
+    /// Texto plano del primer elemento con tipo .string (conveniencia para asserts).
+    var text: String? {
+        items.first?[.string].flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     var changeCount: Int {
         if foreignWriteOnNextChangeCountRead {
             foreignWriteOnNextChangeCountRead = false
             count += 1
-            text = "B"
+            items = [[.string: Data("B".utf8)]]
         }
         return count
     }
@@ -59,28 +65,55 @@ private final class FlowPasteboardDouble: FlowPasteboard {
     /// El usuario (u otra app) copía algo: generación nueva + contenido nuevo.
     func foreignWrite(_ text: String) {
         count += 1
-        self.text = text
+        items = [[.string: Data(text.utf8)]]
     }
 
     func seed(_ text: String) {
         count += 1
-        self.text = text
+        items = [[.string: Data(text.utf8)]]
     }
 
-    func string(forType type: NSPasteboard.PasteboardType) -> String? { text }
+    /// Siembra elementos arbitrarios (imagen, RTF, varios elementos...).
+    func seed(items: [[NSPasteboard.PasteboardType: Data]]) {
+        count += 1
+        self.items = items
+    }
+
+    var pasteboardItems: [NSPasteboardItem]? {
+        items.map { dataByType in
+            let item = NSPasteboardItem()
+            for (type, data) in dataByType { item.setData(data, forType: type) }
+            return item
+        }
+    }
+
+    func string(forType type: NSPasteboard.PasteboardType) -> String? {
+        items.first?[type].flatMap { String(data: $0, encoding: .utf8) }
+    }
 
     func clearContents() -> Int {
         count += 1
-        text = nil
+        items = []
         return count
     }
 
     func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
         if shouldFailSetString { return false }
-        text = string
+        items = [[type: Data(string.utf8)]]
         return true
     }
-}
+
+    func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
+        items = objects.compactMap { object in
+            guard let item = object as? NSPasteboardItem else { return nil }
+            var dataByType: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) { dataByType[type] = data }
+            }
+            return dataByType.isEmpty ? nil : dataByType
+        }
+        return true
+    }}
 
 @Suite("Flow: pegado y restauración con doble de portapapeles")
 @MainActor
@@ -160,7 +193,11 @@ struct FlowClipboardCoordinatorTests {
 
         #expect(coordinator.writeForPaste("D1") == nil)
         #expect(double.text == nil)          // el portapapeles quedó vacío tras el clear
-        #expect(coordinator.pending?.snapshot.text == "A")  // recuperable en el próximo pegado
+        // El original queda pendiente y se recupera con el próximo pegado.
+        let snapshot = coordinator.pending?.snapshot
+        #expect(snapshot != nil)
+        snapshot?.write(to: double)
+        #expect(double.text == "A")
     }
 
     @Test("Un dictado que nunca pega no cancela la restauración pendiente")
@@ -183,12 +220,46 @@ struct FlowClipboardCoordinatorTests {
         let double = FlowPasteboardDouble()
         double.seed("texto del usuario")
         let snapshot = FlowClipboardSnapshot(from: double)
-        #expect(snapshot.text == "texto del usuario")
         #expect(!snapshot.isEmpty)
 
         _ = double.clearContents()
         snapshot.write(to: double)
         #expect(double.text == "texto del usuario")
+    }
+
+    @Test("readItems captura data de tipos no-texto y el string como UTF-8")
+    func readItemsCapturesDataAndStrings() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47])   // firma PNG
+        let item = NSPasteboardItem()
+        #expect(item.setData(png, forType: .png))
+        #expect(item.setString("hola", forType: .string))
+
+        let items = FlowClipboardSnapshot.readItems(from: [item])
+
+        #expect(items.count == 1)
+        #expect(items[0][.png] == png)
+        #expect(String(data: items[0][.string] ?? Data(), encoding: .utf8) == "hola")
+    }
+
+    @Test("La restauración conserva imagen, texto enriquecido y varios elementos")
+    func restorePreservesImageRtfAndMultipleItems() async {
+        let png = Data([0x89, 0x50, 0x4E, 0x47])                       // firma PNG
+        let rtf = Data("{\\rtf1 hola enriquecido}".utf8)
+        let original: [[NSPasteboard.PasteboardType: Data]] = [
+            [.png: png],
+            [.rtf: rtf, .string: Data("texto plano".utf8)]
+        ]
+        let double = FlowPasteboardDouble()
+        double.seed(items: original)
+        let coordinator = makeCoordinator(double)
+
+        #expect(coordinator.writeForPaste("D1") != nil)
+        #expect(double.items == [[.string: Data("D1".utf8)]])   // el dictado reemplazó todo
+        coordinator.scheduleRestore()
+
+        try? await Task.sleep(for: .milliseconds(80))
+        // Imagen, RTF y los dos elementos vuelven intactos, no sólo el texto.
+        #expect(double.items == original)
     }
 }
 
