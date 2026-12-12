@@ -56,7 +56,7 @@ struct DiagnosisWindow: Sendable {
             network?.timings.count == 5 && prior.network?.timings.count == 5)
     }
 
-    private var complete: Bool { valid.map(\.id) == Array(1...15) }
+    private var complete: Bool { intervals.count == 15 && valid.map(\.id) == Array(1...15) }
 
     var ranks: [DiagnosisRank] {
         typealias Observation = (usage: DiagnosisProcess.Usage, duration: Double)
@@ -126,8 +126,9 @@ struct DiagnosisRules: Sendable {
 
     private static func markContext(_ marks: [Double], in points: [DiagnosisInterval]) -> String? {
         guard let last = marks.last else { return nil }
+        guard last.isFinite, (0...30).contains(last) else { return nil }
         let slot = max(1, Int(ceil(last / 2)))
-        let stamp = String(format: "Última marca a los %.1f s", last)
+        let stamp = String(format: "%d marca(s) · Última a los %.1f s", marks.count, last)
         guard let point = points.first(where: { $0.id == slot }), let cpu = point.cpu, let swap = point.swap else {
             return stamp + " · sin lectura en ese intervalo"
         }

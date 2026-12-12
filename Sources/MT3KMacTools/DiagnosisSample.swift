@@ -17,7 +17,7 @@ struct DiagnosisSample: Sendable {
             case .analysis: ["CoreNLP", "libicucore", "AppleSpell"]
             case .layout: ["layoutSubviews", "NSLayout", "AutoLayout"]
             case .drawing: ["QuartzCore", "CA::", "CoreGraphics", "Metal"]
-            case .network: ["CFNetwork", "(in Network)", "Network.framework"]
+            case .network: ["CFNetwork", "Network"]
             case .disk: ["libsqlite3", "CoreData", "pread", "write"]
             case .web: ["JavaScriptCore", "WebCore"]
             case .own: []

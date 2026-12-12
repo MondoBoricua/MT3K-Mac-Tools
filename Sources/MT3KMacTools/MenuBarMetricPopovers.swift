@@ -524,6 +524,7 @@ private struct ProcessList: View {
             }
             .font(.system(size: 12, weight: .semibold, design: .rounded))
             .foregroundStyle(.secondary)
+            if samples.isEmpty { Text("Sin lectura").foregroundStyle(.secondary) }
             ForEach(samples) { sample in
                 HStack(spacing: 10) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: "/bin/zsh"))

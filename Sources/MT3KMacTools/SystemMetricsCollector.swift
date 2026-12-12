@@ -74,12 +74,9 @@ final class SystemMetricsCollector {
         await ramCache.value(maxAge: maxAge) {
             let total = SystemInfo.physicalMemoryGB
             let text = await self.vmStat(maxAge: maxAge)
-            let keys = ["Pages active:", "Pages wired down:", "Pages occupied by compressor:"]
-            let lines = text.split(whereSeparator: \.isNewline)
-            guard text.contains("page size of "), keys.allSatisfy({ key in
-                lines.contains { $0.hasPrefix(key) && $0.contains(where: \.isNumber) }
-            }) else { return MetricReading(nil, "vm_stat incompleto") }
-            let memory = StatsParsers.memory(fromVMStat: text)
+            guard let memory = StatsParsers.measuredMemory(text) else {
+                return MetricReading(nil, "vm_stat incompleto")
+            }
             return MetricReading(RAMSnapshot(used: memory.usedGB, total: total, app: memory.appGB,
                                wired: memory.wiredGB, compressed: memory.compressedGB,
                                free: max(0, total - memory.usedGB)), "RAM")

@@ -138,6 +138,21 @@ struct DiagnosisParserTests {
         #expect(DiagnosisProcess.family(Array(rows.dropFirst()), root: root).isEmpty)
     }
 
+    @Test func memoryMissingOrZero() throws {
+        let vm = """
+        Mach Virtual Memory Statistics: (page size of 4096 bytes)
+        Pages active: 0.
+        Pages wired down: 12.
+        Pages occupied by compressor: 3.
+        """
+        let result = try #require(StatsParsers.measuredMemory(vm))
+        #expect(result.appGB == 0)
+        #expect(result.usedGB == 15 * 4096.0 / 1_073_741_824)
+        #expect(StatsParsers.measuredMemory(vm.replacingOccurrences(of: "4096", with: "bad")) == nil)
+        #expect(StatsParsers.measuredMemory(vm.replacingOccurrences(of: "12.", with: "-")) == nil)
+        #expect(StatsParsers.measuredCycles("") == nil)
+    }
+
     @Test func swapCounters() throws {
         let sample = try #require(DiagnosisSwap.parse("Swapins:   101.\nSwapouts:    202.\n"))
         let old = DiagnosisSwap(ins: 99, outs: 199)

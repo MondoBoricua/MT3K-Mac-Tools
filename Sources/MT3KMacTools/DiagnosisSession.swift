@@ -19,9 +19,10 @@ private struct DiagnosisReading: Sendable {
         let pressure = SystemInfo.pressureReading
         let thermal = SystemInfo.thermalReading
         let rows = await collector.processRows(maxAge: 0)
-        let vm = await collector.vmStat(maxAge: 0)
+        let vm = Task.isCancelled ? "" : await collector.vmStat(maxAge: 0)
         let swap = await collector.swap(maxAge: 0)
-        let disk = await collector.disk(maxAge: 0)
+        let disk = Task.isCancelled ? MetricReading<SystemMetricsCollector.DiskSnapshot>(nil, "Cancelado")
+            : await collector.disk(maxAge: 0)
         return Self(time: time, ticks: ticks, rows: rows,
                     swap: MetricReading(DiagnosisSwap.parse(vm), "Faltan contadores de swap"),
                     occupied: MetricReading(swap.value?.used, swap.reason ?? "Swap"),
@@ -145,6 +146,13 @@ final class DiagnosisSession {
         for index in 1...15 {
             try await Task.sleep(until: started.advanced(by: .seconds(index * 2)), clock: .continuous)
             try Task.checkCancellation()
+            // No recuperar en ráfaga las tomas perdidas si la Mac se durmió.
+            if started.duration(to: .now).secondsValue > Double(index * 2 + 1) {
+                points.append(DiagnosisInterval(id: index, elapsed: 0, cpu: nil, pressure: nil, swap: nil,
+                                                occupied: nil, thermal: nil, disk: nil, processes: nil,
+                                                missing: ["Toma fuera de tiempo"]))
+                continue
+            }
             let reading = await DiagnosisReading.capture()
             try Task.checkCancellation()
             points.append(reading.interval(index, from: last, root: root))

@@ -113,29 +113,24 @@ enum StatsParsers {
         var usedGB: Double { appGB + wiredGB + compressedGB }
     }
 
-    /// Memoria usada desde la salida de `vm_stat` (page size autodetectado; default 16384 en Apple Silicon).
+    /// Compatibilidad con el parser original. Las capturas consumen la lectura validada.
     static func memory(fromVMStat raw: String) -> VMStatMemory {
-        let pageSize: Double = {
-            if let line = raw.split(whereSeparator: \.isNewline).first(where: { $0.contains("page size of") }),
-               let match = String(line).range(of: #"page size of (\d+)"#, options: .regularExpression) {
-                return Double(String(line[match]).filter(\.isNumber)) ?? 16384
-            }
-            return 16384
-        }()
+        measuredMemory(raw) ?? VMStatMemory(appGB: .nan, wiredGB: .nan, compressedGB: .nan)
+    }
 
-        func pages(_ key: String) -> Double {
-            for line in raw.split(whereSeparator: \.isNewline) where line.contains(key) {
-                return Double(line.filter { $0.isNumber }) ?? 0
-            }
-            return 0
+    static func measuredMemory(_ raw: String) -> VMStatMemory? {
+        let lines = raw.split(whereSeparator: \.isNewline)
+        guard let header = lines.first, let start = header.range(of: "page size of ")?.upperBound,
+              let pageSize = UInt64(header[start...].prefix(while: \.isNumber)), pageSize > 0 else { return nil }
+        func gib(_ key: String) -> Double? {
+            guard let line = lines.first(where: { $0.hasPrefix(key) }),
+                  let pages = UInt64(line.dropFirst(key.count).trimmingCharacters(in: CharacterSet(charactersIn: " \t.")))
+            else { return nil }
+            return Double(pages) * Double(pageSize) / 1_073_741_824
         }
-
-        let gb = 1_073_741_824.0
-        return VMStatMemory(
-            appGB: pages("Pages active") * pageSize / gb,
-            wiredGB: pages("Pages wired down") * pageSize / gb,
-            compressedGB: pages("Pages occupied by compressor") * pageSize / gb
-        )
+        guard let active = gib("Pages active:"), let wired = gib("Pages wired down:"),
+              let compressed = gib("Pages occupied by compressor:") else { return nil }
+        return VMStatMemory(appGB: active, wiredGB: wired, compressedGB: compressed)
     }
 
     /// "vm.swapusage: total = 2048.00M  used = 0.00M ..." → GB.
