@@ -10,6 +10,7 @@ final class UpdateChecker: ObservableObject {
     static let enabledKey = "updateCheckEnabled"
     static let shared: UpdateFeed = {
         let feed = UpdateFeed()
+        Task.detached(priority: .utility) { UpdateInstaller.sweep() }
         feed.start()
         return feed
     }()

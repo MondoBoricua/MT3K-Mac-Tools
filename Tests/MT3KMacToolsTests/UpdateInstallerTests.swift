@@ -174,7 +174,7 @@ struct UpdateInstallerTests {
         try Data("original".utf8).write(to: marker)
         if !missing { try files.createDirectory(at: staged, withIntermediateDirectories: false) }
         #expect(throws: missing ? UpdateError.replace : UpdateError.restart) {
-            try UpdateInstaller.replace(destination, with: staged) { throw UpdateError.restart }
+            try UpdateInstaller.replace(destination, with: staged, verify: {}) { throw UpdateError.restart }
         }
         #expect(try Data(contentsOf: marker) == Data("original".utf8))
     }

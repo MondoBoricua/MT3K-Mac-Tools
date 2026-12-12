@@ -99,6 +99,13 @@ enum UpdatePhase: Equatable, Sendable {
 
     var canDismiss: Bool { !busy || self == .restarting }
 
+    var canCancel: Bool {
+        switch self {
+        case .downloading, .verifying: true
+        default: false
+        }
+    }
+
     var busy: Bool {
         switch self {
         case .idle, .failed: false
@@ -110,7 +117,7 @@ enum UpdatePhase: Equatable, Sendable {
         switch (self, phase) {
         case (.idle, .downloading), (.failed, .downloading),
              (.downloading, .downloading), (.downloading, .idle), (.downloading, .verifying),
-             (.verifying, .installing), (.installing, .restarting),
+             (.verifying, .idle), (.verifying, .installing), (.installing, .restarting),
              (.downloading, .failed), (.verifying, .failed), (.installing, .failed):
             phase
         default:
@@ -125,6 +132,11 @@ enum UpdateError: String, LocalizedError {
     case size = "El tamaño del archivo no es válido o supera los 200 MB."
     case archive = "El ZIP debe contener una sola app válida en la raíz."
     case expansion = "El contenido del ZIP supera 1 GB. Se canceló la extracción."
+    case timeout = "La comprobación tardó demasiado. Se canceló la actualización."
+    case installed = "No se pudo leer la información de la app instalada."
+    case administrator = "La app pertenece a root y no tienes permiso para sustituirla. Pide ayuda al administrador."
+    case volume = "La app y la carpeta temporal deben estar en el mismo volumen. Mueve la app a /Applications."
+    case trash = "No se pudo enviar la copia anterior a la Papelera. Se deshizo el cambio."
     case identifier = "El identificador de la app no coincide."
     case version = "La versión no coincide con el release o no es más reciente."
     case signature = "La firma de la app no es válida o pertenece a otro equipo."

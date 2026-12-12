@@ -81,9 +81,12 @@ private struct UpdateSheet: View {
         }
         HStack {
             Spacer()
-            if case .downloading = model.phase {
-                Button("Cancelar descarga") { model.cancel() }
-                    .keyboardShortcut(.cancelAction)
+            if model.phase.canCancel {
+                Button(model.phase == .verifying ? "Cancelar verificación" : "Cancelar descarga") {
+                    model.cancel()
+                    if model.phase == .verifying { dismiss() }
+                }
+                .keyboardShortcut(.cancelAction)
             } else if model.phase.canDismiss {
                 Button("Cerrar") { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -132,7 +135,7 @@ private final class UpdateSheetModel {
     }
 
     func cancel() {
-        if case .downloading = phase { task?.cancel() }
+        if phase.canCancel { task?.cancel() }
     }
 
     func install(_ release: UpdateRelease) {

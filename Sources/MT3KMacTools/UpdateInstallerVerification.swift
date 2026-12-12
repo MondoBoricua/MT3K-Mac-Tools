@@ -37,6 +37,11 @@ enum UpdateVerification {
     }
 
     static func verify(_ app: URL, identity: UpdateIdentity, release: String) async throws {
+        try verifySignature(app, identity: identity, release: release)
+        try await UpdateTool.run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path], failure: .assessment)
+    }
+
+    static func verifySignature(_ app: URL, identity: UpdateIdentity, release: String) throws {
         let values = try metadata(app)
         try UpdatePolicy.checkBundle(id: values.id, version: values.version, identity: identity, release: release)
         var code: SecStaticCode?
@@ -45,44 +50,40 @@ enum UpdateVerification {
               SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
               SecStaticCodeCheckValidity(code, flags, required) == errSecSuccess else { throw UpdateError.signature }
         guard let notarized = requirement(developerID + " and notarized"),
-              SecStaticCodeCheckValidity(code, [], notarized) == errSecSuccess,
-              (try? await runShell(executable: "/usr/sbin/spctl", args: ["--assess", "--type", "execute", app.path])) != nil
+              SecStaticCodeCheckValidity(code, [], notarized) == errSecSuccess
         else { throw UpdateError.assessment }
     }
 }
 
-/// El ZIP de distribución es un archivo ditto normal, sin enlaces ni ZIP64.
-/// Comprueba las rutas locales y centrales antes de permitir escrituras de ditto.
-enum UpdateArchive {
-    static func extract(_ zip: URL, into directory: URL,
-                        limit: Int = UpdatePolicy.maximumExpandedBytes) async throws -> URL {
-        let data = try Data(contentsOf: zip, options: .mappedIfSafe)
-        try UpdatePolicy.checkSize(Int64(data.count))
-        try preflight(data)
+enum UpdateTool {
+    static func run(_ executable: String, _ arguments: [String], output: FileHandle = .nullDevice,
+                    failure: UpdateError, check: @Sendable () throws -> Void = {}) async throws {
+        try Task.checkCancellation()
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = ["-x", "-k", zip.path, directory.path]
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            throw UpdateError.archive
+            throw failure
         }
-        try await monitor(process, in: directory, limit: limit)
-        return try rootApp(in: directory)
+        try await monitor(process, check: check)
+        guard process.terminationStatus == 0 else { throw failure }
     }
 
-    // El tamaño del directorio central no limita lo que ditto puede escribir.
-    static func monitor(_ process: Process, in directory: URL, limit: Int) async throws {
+    static func monitor(_ process: Process, timeout: Duration = .seconds(120),
+                        check: @Sendable () throws -> Void) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         do {
             while process.isRunning {
-                try checkTree(directory, limit: limit)
+                guard ContinuousClock.now < deadline else { throw UpdateError.timeout }
+                try check()
                 try await Task.sleep(for: .milliseconds(10))
             }
-            try checkTree(directory, limit: limit)
-            guard process.terminationStatus == 0 else { throw UpdateError.archive }
+            try check()
         } catch {
             if process.isRunning {
                 _ = kill(process.processIdentifier, SIGKILL)
@@ -90,6 +91,20 @@ enum UpdateArchive {
             }
             throw error
         }
+    }
+
+}
+
+enum UpdateArchive {
+    static func extract(_ zip: URL, into directory: URL,
+                        limit: Int = UpdatePolicy.maximumExpandedBytes) async throws -> URL {
+        let data = try Data(contentsOf: zip, options: .mappedIfSafe)
+        try UpdatePolicy.checkSize(Int64(data.count))
+        try preflight(data)
+        try await UpdateTool.run("/usr/bin/ditto", ["-x", "-k", zip.path, directory.path], failure: .archive) {
+            try checkTree(directory, limit: limit)
+        }
+        return try rootApp(in: directory)
     }
 
     static func rootApp(in directory: URL) throws -> URL {

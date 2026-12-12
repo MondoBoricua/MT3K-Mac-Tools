@@ -20,10 +20,22 @@ struct UpdateArchiveTests {
         process.arguments = ["2"]
         try process.run()
         await #expect(throws: UpdateError.expansion) {
-            try await UpdateArchive.monitor(process, in: root, limit: 119)
+            try await UpdateTool.monitor(process) { try UpdateArchive.checkTree(root, limit: 119) }
         }
         #expect(!process.isRunning && process.terminationReason == .uncaughtSignal)
         #expect(process.terminationStatus == SIGKILL)
+    }
+
+    @Test("La espera de una herramienta colgada termina y recoge al hijo")
+    func timeout() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["2"]
+        try process.run()
+        await #expect(throws: UpdateError.timeout) {
+            try await UpdateTool.monitor(process, timeout: .milliseconds(30)) {}
+        }
+        #expect(!process.isRunning && process.terminationStatus == SIGKILL)
     }
 
     @Test("ditto recibe un ZIP que declara un byte y expande más que el límite real")
