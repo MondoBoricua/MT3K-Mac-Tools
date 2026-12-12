@@ -61,6 +61,11 @@ extension DiagnosisRules {
                      "\(window.valid.count) de 15 intervalos válidos", window.summary,
                      "Swap ocupado al final de la última lectura válida: \(window.swapUsed)",
                      "Swap en páginas: ↓ entradas, ↑ salidas. kernel_task no observado."]
+        if !sampleOnly {
+            lines.append(String(format: "Duración observada · %.1f s", window.duration))
+            if let slow = window.slowMeasurement { lines.append(slow) }
+            if let ratio = window.loadRatio { lines.append(String(format: "Carga por núcleo · %.1f", ratio)) }
+        }
         if sampleOnly { lines = ["# Diagnóstico · Muestra profunda (10 s)"] }
         if !sampleOnly, let app = window.appSummary { lines.append(app) }
         if let markSummary { lines.append(markSummary) }

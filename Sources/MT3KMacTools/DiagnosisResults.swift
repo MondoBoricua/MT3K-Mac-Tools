@@ -18,6 +18,9 @@ struct DiagnosisResults: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             DiagnosisHeadlineView(headline: report.headline)
+            if let warning = window.slowMeasurement {
+                Label(warning, systemImage: "clock.badge.exclamationmark").foregroundStyle(Theme.amber)
+            }
             if let summary = report.markSummary {
                 Label(summary, systemImage: "flag.fill").foregroundStyle(Theme.amber)
             }
@@ -45,6 +48,7 @@ struct DiagnosisResults: View {
             }
             if !report.sampleOnly {
                 series
+                programTable
                 processes
                 residentProcesses
             }
@@ -71,14 +75,17 @@ struct DiagnosisResults: View {
     private var series: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Ventana de 30 s").font(.headline)
+                Text(String(format: "Ventana de %.1f s", window.duration)).font(.headline)
                 Spacer()
                 if baseline != nil {
                     Label("Antes", systemImage: "square.fill").foregroundStyle(Theme.textSecondary)
                     Label("Ahora", systemImage: "square.fill").foregroundStyle(Theme.blue)
                 }
             }
-            if window.valid.count < 15 {
+            if window.intervals.count < DiagnosisCadence.intervals {
+                Text("Ventana recortada al llegar al límite de 75 s.").foregroundStyle(Theme.amber)
+            }
+            if window.valid.count < window.intervals.count {
                 let gaps = Set(window.intervals.flatMap(\.missing)).sorted().joined(separator: " · ")
                 Text("Intervalos sin lectura · " + gaps).foregroundStyle(Theme.amber)
             }
@@ -103,6 +110,35 @@ struct DiagnosisResults: View {
                 }
             }
             Text("Hasta cinco procesos. Las cifras pueden incluir memoria compartida.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+        }
+        .diagnosisCard()
+    }
+
+    private var programTable: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Programas · CPU conjunta en porcentaje de un núcleo").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 7) {
+                GridRow {
+                    Text("Ejecutable").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Procesos")
+                    Text("Media")
+                    Text("Pico")
+                    Text("RSS máx.")
+                }
+                .font(.caption.bold()).foregroundStyle(Theme.textSecondary)
+                ForEach(report.programs.prefix(8)) { group in
+                    GridRow {
+                        Text(group.name).lineLimit(1).truncationMode(.middle).help(group.name)
+                        Text("\(group.count)")
+                        Text(DiagnosisRules.percent(group.average))
+                        Text(DiagnosisRules.percent(group.peak))
+                        Text(StatsParsers.formatBytes(Double(group.maxRSS) * 1024))
+                    }
+                }
+            }
+            .monospacedDigit()
+            Text("Máximo de procesos simultáneos y mayor memoria residente individual. Los nombres pueden coincidir entre apps.")
                 .font(.caption).foregroundStyle(Theme.textSecondary)
         }
         .diagnosisCard()
@@ -215,12 +251,14 @@ private struct DiagnosisFindingView: View {
 
 private enum DiagnosisSeries: String, CaseIterable {
     case cpu = "CPU total (%)"
+    case load = "Carga de 1 min"
     case pressure = "Presión de memoria"
     case swap = "Swap (páginas)"
 
     func value(_ point: DiagnosisInterval) -> Double {
         switch self {
         case .cpu: point.cpu ?? 0
+        case .load: point.load ?? 0
         case .pressure: point.pressure == 4 ? 3 : Double(point.pressure ?? 0)
         case .swap: Double(point.swap?.ins ?? 0) + Double(point.swap?.outs ?? 0)
         }
@@ -230,6 +268,9 @@ private enum DiagnosisSeries: String, CaseIterable {
         guard !window.valid.isEmpty else { return "Sin lectura" }
         switch self {
         case .cpu: return window.cpuAverage + " de media"
+        case .load:
+            guard let ratio = window.loadRatio, let cores = window.cores else { return "Sin lectura" }
+            return String(format: "%.1f por núcleo · %d núcleos", ratio, cores)
         case .pressure: return "1 normal · 2 aviso · 3 crítica"
         case .swap: return "Entradas + salidas cada 2 s"
         }
@@ -245,9 +286,11 @@ private struct DiagnosisChart: View {
         switch series {
         case .cpu: 100
         case .pressure: 3
-        case .swap: max(1, (current.valid + (previous?.valid ?? [])).map(series.value).max() ?? 1)
+        case .load, .swap: max(1, (current.valid + (previous?.valid ?? [])).map(series.value).max() ?? 1)
         }
     }
+
+    private var span: Double { max(1, current.duration, previous?.duration ?? 0) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -265,18 +308,18 @@ private struct DiagnosisChart: View {
                     RuleMark(x: .value("Marca", time)).foregroundStyle(Theme.amber)
                 }
             }
-            .chartXScale(domain: 0.0...30.0)
+            .chartXScale(domain: 0.0...span)
             .chartYScale(domain: 0.0...upper)
-            .chartXAxis { AxisMarks(values: [0, 6, 12, 18, 24, 30]) }
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) }
             .frame(height: 88)
-            .accessibilityLabel("\(series.rawValue) durante 30 segundos")
+            .accessibilityLabel("\(series.rawValue) durante \(Int(current.duration)) segundos")
         }
     }
 
     @ChartContentBuilder
     private func bars(_ window: DiagnosisWindow, name: String, color: Color) -> some ChartContent {
-        ForEach(window.valid) { point in
-            BarMark(x: .value("Segundo", Double(point.id * 2 - 1)),
+        ForEach(window.valid.filter { series != .load || $0.load != nil }) { point in
+            BarMark(x: .value("Segundo", window.midpoint(point)),
                     y: .value(series.rawValue, series.value(point)),
                     width: .fixed(previous == nil ? 13 : 8))
                 .position(by: .value("Medición", name))

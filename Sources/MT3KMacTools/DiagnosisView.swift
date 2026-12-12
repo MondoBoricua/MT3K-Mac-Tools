@@ -172,7 +172,7 @@ struct DiagnosisView: View {
                     ProgressView().controlSize(.small)
                     Text("Usa la app mientras se analiza el hilo principal…")
                 } else {
-                    Text(session.progress == 15 ? "Preparando el resumen…" : "Midiendo · \(session.progress * 2) de 30 s")
+                    Text(session.progress == 15 ? "Preparando el resumen…" : "Midiendo · \(session.measuredSeconds) s · \(session.progress)/15 intervalos · hasta 75 s")
                         .monospacedDigit()
                     if !session.marks.isEmpty {
                         Label("\(session.marks.count)", systemImage: "flag.fill").foregroundStyle(Theme.amber)
