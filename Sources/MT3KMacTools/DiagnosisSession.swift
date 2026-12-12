@@ -12,22 +12,24 @@ private struct DiagnosisReading: Sendable {
     let pressure: MetricReading<Int>
     let thermal: MetricReading<Int>
 
-    @MainActor static func capture() async -> Self {
-        let collector = SystemMetricsCollector.shared
-        let ticks = collector.readCPUTicks()
+    let load: Double?
+    var threads: [DiagnosisProcess.ID: Int] = [:]
+
+    static func capture(using collector: SystemMetricsCollector) async -> Self {
         let time = ContinuousClock.now
+        let ticks = collector.readCPUTicks()
+        let load = SystemInfo.loadAverages?.l1
         let pressure = SystemInfo.pressureReading
         let thermal = SystemInfo.thermalReading
-        let rows = await collector.processRows(maxAge: 0)
-        let vm = Task.isCancelled ? "" : await collector.vmStat(maxAge: 0)
-        let swap = await collector.swap(maxAge: 0)
-        let disk = Task.isCancelled ? MetricReading<SystemMetricsCollector.DiskSnapshot>(nil, "Cancelado")
-            : await collector.disk(maxAge: 0)
-        return Self(time: time, ticks: ticks, rows: rows,
-                    swap: MetricReading(DiagnosisSwap.parse(vm), "Faltan contadores de swap"),
-                    occupied: MetricReading(swap.value?.used, swap.reason ?? "Swap"),
-                    disk: disk,
-                    pressure: pressure, thermal: MetricReading(thermal.value?.state, thermal.reason ?? "Estado térmico"))
+        let occupied = SystemInfo.swapUsage?.usedGB
+        async let rows = collector.processRows(maxAge: 0)
+        async let vm = collector.vmStat(maxAge: 0)
+        async let disk = collector.disk(maxAge: 0)
+        return await Self(time: time, ticks: ticks, rows: rows,
+                          swap: MetricReading(DiagnosisSwap.parse(vm), "Faltan contadores de swap"),
+                          occupied: MetricReading(occupied, "vm.swapusage falló"), disk: disk,
+                          pressure: pressure, thermal: MetricReading(thermal.value?.state, "Estado térmico"),
+                          load: load)
     }
 
     func interval(_ id: Int, from base: Self, root: DiagnosisProcess.ID?) -> DiagnosisInterval {
@@ -40,13 +42,13 @@ private struct DiagnosisReading: Sendable {
                     swap.reason, base.rows.reason].compactMap { $0 }
         if cpu == nil { gaps.append("Falta el delta de CPU") }
         if delta == nil { gaps.append("Contadores de swap incompletos o reiniciados") }
-        if !(1...3).contains(seconds) { gaps.append("Intervalo fuera de tiempo") }
+        if !DiagnosisCadence.validDuration(seconds) { gaps.append("Intervalo fuera de tiempo") }
         let processes = usage(from: base, root: root, elapsed: seconds)
         if processes?.isEmpty != false { gaps.append("Proceso no observado") }
         return DiagnosisInterval(id: id, elapsed: seconds, cpu: cpu.map { $0.user + $0.sys },
                                  pressure: pressure.value, swap: delta, occupied: occupied.value,
                                  thermal: thermal.value, disk: disk.value?.usedPercent, processes: processes,
-                                 freeGiB: disk.value?.free, missing: gaps)
+                                 freeGiB: disk.value?.free, load: load, processCount: rows.value?.count, missing: gaps)
     }
 
     func residents(root: DiagnosisProcess.ID?) -> [DiagnosisResident] {
@@ -66,13 +68,67 @@ private struct DiagnosisReading: Sendable {
         guard all.contains(where: { $0.id == root }) else { return nil }
         return all.filter { members.contains($0.id) }.map {
             var value = $0
-            value.threads = DiagnosisProcess.threads(value.id.pid)
+            value.threads = threads[value.id]
             return value
         }
     }
 }
 
-private extension Duration {
+enum DiagnosisCadence {
+    static let step = 2.0
+    static let limit = 75.0
+    static let intervals = 15
+
+    static func validDuration(_ elapsed: Double) -> Bool { (1...12).contains(elapsed) }
+
+    static func next(after last: Double, now: Double, count: Int) -> Double? {
+        let next = max(last + step, now)
+        return count < intervals && next < limit ? next : nil
+    }
+}
+
+private extension DiagnosisReading {
+    // El productor sigue midiendo aunque la interfaz aún no pueda consumir las lecturas.
+    static func stream(using collector: SystemMetricsCollector, start: ContinuousClock.Instant,
+                       pid: Int32?) -> AsyncStream<Self> {
+        AsyncStream { continuation in
+            let deadline = start.advanced(by: .seconds(DiagnosisCadence.limit))
+            let timer = Task.detached {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                continuation.finish()
+            }
+            let producer = Task.detached(priority: .userInitiated) {
+                defer { continuation.finish() }
+                var index = 0
+                while !Task.isCancelled && ContinuousClock.now < deadline {
+                    var reading = await capture(using: collector)
+                    guard !Task.isCancelled, ContinuousClock.now <= deadline else { return }
+                    if let pid { reading.collectThreads(pid) }
+                    continuation.yield(reading)
+                    guard let offset = DiagnosisCadence.next(
+                        after: start.duration(to: reading.time).secondsValue,
+                        now: start.duration(to: .now).secondsValue, count: index
+                    ) else { return }
+                    index += 1
+                    try await Task.sleep(until: start.advanced(by: .seconds(offset)), clock: .continuous)
+                }
+            }
+            continuation.onTermination = { _ in
+                timer.cancel()
+                producer.cancel()
+            }
+        }
+    }
+
+    mutating func collectThreads(_ pid: Int32) {
+        guard let rows = rows.value, let root = rows.first(where: { $0.id.pid == pid })?.id else { return }
+        for id in DiagnosisProcess.family(rows, root: root) {
+            threads[id] = DiagnosisProcess.threads(id.pid)
+        }
+    }
+}
+
+extension Duration {
     var secondsValue: Double {
         Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
@@ -105,6 +161,7 @@ final class DiagnosisSession {
     private var started = ContinuousClock.now
     private(set) var marks: [Double] = []
     private(set) var progress = 0
+    private(set) var measuredSeconds = 0
     private(set) var sampling = false
     private(set) var result: DiagnosisRules?
     private(set) var previous: DiagnosisWindow?
@@ -121,7 +178,7 @@ final class DiagnosisSession {
 
     func mark() {
         let offset = started.duration(to: .now).secondsValue
-        if running && !sampling && offset <= 30 { marks.append(offset) }
+        if running && !sampling && offset <= DiagnosisCadence.limit { marks.append(offset) }
     }
 
     func cancel() {
@@ -142,11 +199,17 @@ final class DiagnosisSession {
         started = .now
         marks = []
         progress = 0
+        measuredSeconds = 0
         error = nil
+        guard target.mode != .app || isSameApp(target) else {
+            error = "La app ya no está disponible. Actualiza la lista y vuelve a elegirla."
+            return
+        }
+        let stream = DiagnosisReading.stream(using: .shared, start: started, pid: target.pid)
         task = Task {
             defer { if !Task.isCancelled { task = nil } }
             do {
-                let report = try await measure(target)
+                let report = try await measure(target, stream: stream)
                 try Task.checkCancellation()
                 previous = comparing ? result?.window : nil
                 result = report
@@ -166,33 +229,32 @@ final class DiagnosisSession {
         return app.launchDate == launch
     }
 
-    private func measure(_ target: DiagnosisTarget) async throws -> DiagnosisRules {
+    private func measure(_ target: DiagnosisTarget, stream: AsyncStream<DiagnosisReading>) async throws -> DiagnosisRules {
         async let network = ConnectionCheck.run(target.url)
-        var last = await DiagnosisReading.capture()
-        let root = last.rows.value?.first { $0.id.pid == target.pid }?.id
-        if target.mode == .app && (root == nil || !isSameApp(target)) { throw DiagnosisProfiler.Failure.incomplete }
-        var points: [DiagnosisInterval] = []
-        for index in 1...15 {
-            try await Task.sleep(until: started.advanced(by: .seconds(index * 2)), clock: .continuous)
+        var readings: [DiagnosisReading] = []
+        for await reading in stream {
             try Task.checkCancellation()
-            // No recuperar en ráfaga las tomas perdidas si la Mac se durmió.
-            if started.duration(to: .now).secondsValue > Double(index * 2 + 1) {
-                points.append(DiagnosisInterval(id: index, elapsed: 0, cpu: nil, pressure: nil, swap: nil,
-                                                occupied: nil, thermal: nil, disk: nil, processes: nil,
-                                                missing: ["Toma fuera de tiempo"]))
-                continue
-            }
-            let reading = await DiagnosisReading.capture()
-            try Task.checkCancellation()
-            points.append(reading.interval(index, from: last, root: root))
-            last = reading
-            progress = index
+            readings.append(reading)
+            progress = readings.count - 1
+            measuredSeconds = Int(started.duration(to: reading.time).secondsValue)
         }
-        let connection = try await network
         try Task.checkCancellation()
-        let window = DiagnosisWindow(target: target, intervals: points, marks: marks, network: connection,
-                                     ramGiB: SystemInfo.physicalMemoryGB, lastResidents: last.residents(root: root))
-        return await Task.detached(priority: .utility) { DiagnosisRules(window) }.value
+        let connection = try await network
+        let root = readings.first?.rows.value?.first { $0.id.pid == target.pid }?.id
+        if target.mode == .app && (root == nil || !isSameApp(target)) { throw DiagnosisProfiler.Failure.incomplete }
+        let marks = marks
+        let start = started
+        return await Task.detached(priority: .userInitiated) {
+            let points = zip(readings, readings.dropFirst()).enumerated().map { index, pair in
+                pair.1.interval(index + 1, from: pair.0, root: root)
+            }
+            let delay = readings.first.map { start.duration(to: $0.time).secondsValue } ?? 0
+            let window = DiagnosisWindow(target: target, intervals: points, marks: marks,
+                                         network: connection, ramGiB: SystemInfo.physicalMemoryGB,
+                                         lastResidents: readings.last?.residents(root: root),
+                                         cores: ProcessInfo.processInfo.processorCount, initialDelay: delay)
+            return DiagnosisRules(window)
+        }.value
     }
 
     func profile(_ target: DiagnosisTarget) {

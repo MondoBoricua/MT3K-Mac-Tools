@@ -34,12 +34,11 @@ final class SystemMetricsCollector {
         let l15: Double
     }
 
-    @MainActor
-    final class MetricCache<Value: Sendable> {
+    actor MetricCache<Value: Sendable> {
         private var cached: (value: Value, capturedAt: ContinuousClock.Instant)?
         private var inFlight: Task<Value, Never>?
 
-        func value(maxAge: TimeInterval, capture: @escaping @MainActor () async -> Value) async -> Value {
+        func value(maxAge: TimeInterval, capture: @escaping @Sendable () async -> Value) async -> Value {
             if let cached, cached.capturedAt.duration(to: .now) < .seconds(maxAge) {
                 return cached.value
             }
@@ -83,7 +82,7 @@ final class SystemMetricsCollector {
         }
     }
 
-    func disk(maxAge: TimeInterval) async -> MetricReading<DiskSnapshot> {
+    nonisolated func disk(maxAge: TimeInterval) async -> MetricReading<DiskSnapshot> {
         await diskCache.value(maxAge: maxAge) {
             let path = FileManager.default.fileExists(atPath: "/System/Volumes/Data") ? "/System/Volumes/Data" : "/"
             let out = await self.run("/bin/df", ["-k", path])
@@ -110,11 +109,11 @@ final class SystemMetricsCollector {
         }
     }
 
-    func vmStat(maxAge: TimeInterval) async -> String {
+    nonisolated func vmStat(maxAge: TimeInterval) async -> String {
         await vmCache.value(maxAge: maxAge) { await self.run("/usr/bin/vm_stat", []) }
     }
 
-    func processRows(maxAge: TimeInterval) async -> MetricReading<[DiagnosisProcess]> {
+    nonisolated func processRows(maxAge: TimeInterval) async -> MetricReading<[DiagnosisProcess]> {
         await processCache.value(maxAge: maxAge) {
             let columns = "pid=,ppid=,lstart=,time=,rss=,%cpu=,comm="
             let text = await self.run("/bin/ps", ["-A", "-o", columns])
@@ -145,7 +144,7 @@ final class SystemMetricsCollector {
         return StatsParsers.formatUptime(Date().timeIntervalSince(boot))
     }
 
-    func readCPUTicks() -> StatsParsers.CPUTicks? {
+    nonisolated func readCPUTicks() -> StatsParsers.CPUTicks? {
         var info = host_cpu_load_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
         let host = mach_host_self()
@@ -188,7 +187,7 @@ final class SystemMetricsCollector {
                              "Mach y top sin lectura")
     }
 
-    private func run(_ executable: String, _ args: [String]) async -> String {
+    private nonisolated func run(_ executable: String, _ args: [String]) async -> String {
         (try? await runShell(executable: executable, args: args, extraEnv: ["LC_ALL": "C"]))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }

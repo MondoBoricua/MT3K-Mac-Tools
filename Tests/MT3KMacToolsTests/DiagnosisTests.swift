@@ -55,7 +55,7 @@ struct DiagnosisTests {
     }
 
     @Test func insufficient() {
-        let result = DiagnosisRules(window { point($0, cpu: 120, thermal: 3, missing: $0 <= 4 ? ["Error"] : []) })
+        let result = DiagnosisRules(window { point($0, cpu: 120, thermal: 3, missing: $0 <= 8 ? ["Error"] : []) })
         #expect(result.findings.map(\.kind) == [.insufficient])
         #expect(result.markSummary?.contains("sin lectura") == true)
     }

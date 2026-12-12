@@ -12,7 +12,7 @@ extension DiagnosisRules {
         guard !sampleOnly, findings.allSatisfy({ $0.level == .info }),
               !findings.contains(where: { $0.kind == .insufficient || $0.kind == .appIdle }) else { return nil }
         let cpu = window.target.mode == .app ? "CPU alta sostenida de la app" : "carga alta sostenida de CPU"
-        return "En \(window.valid.count) intervalos válidos no detecté \(cpu), calor sostenido ni presión junto a salidas de swap."
+        return "En \(window.valid.count) intervalos válidos no detecté \(cpu), calor sostenido ni coincidencias repetidas de presión y salidas de swap."
     }
 
     var conclusion: String? {
@@ -35,6 +35,11 @@ extension DiagnosisRules {
         let name = first.processName
         let text: String
         switch first.kind {
+        case .load:
+            let ratio = String(format: "%.1f", window.loadRatio ?? 0)
+            let leaders = programs.prefix(2).map(\.label).joined(separator: ", ")
+            let scope = window.target.mode == .app ? "En la app" : "Lo que más pesa"
+            text = "Tu Mac está saturada: la carga media es \(ratio) veces el número de núcleos. \(scope): \(leaders)."
         case .busy, .tight:
             let both = findings.contains { $0.kind == .busy } && findings.contains { $0.kind == .tight }
             let state = both ? "Tu Mac está muy ocupada y con la memoria justa" :
