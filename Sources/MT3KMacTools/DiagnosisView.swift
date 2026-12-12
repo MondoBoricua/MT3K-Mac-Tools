@@ -6,7 +6,7 @@ struct DiagnosisView: View {
     @State private var mode = DiagnosisMode.mac
     @State private var apps: [NSRunningApplication] = []
     @State private var selected: Int32?
-    @State private var destination = "https://apple.com"
+    @State private var destination = "https://" + ConnectionCheck.presets[0]
     @State private var custom = ""
 
     private var target: DiagnosisTarget? {
@@ -51,15 +51,39 @@ struct DiagnosisView: View {
             }
             .padding(20)
         }
-        .onAppear { session.appear() }
+        .onAppear(perform: autostart)
         .onDisappear { session.cancel() }
         .onChange(of: mode) {
             session.clear()
-            if mode == .app { refreshApps() }
+            if mode == .app && !session.running { refreshApps() }
         }
         .onChange(of: selected) { session.clear() }
         .onChange(of: destination) { session.clear() }
         .onChange(of: custom) { session.clear() }
+    }
+
+    private func autostart() {
+        guard let request = session.takeAutostart() else { return }
+        var sample = false
+        switch request {
+        case .system:
+            mode = .mac
+        case .internet:
+            mode = .internet
+            destination = "https://" + ConnectionCheck.presets[0]
+        case .app(let bundle, let deep):
+            mode = .app
+            refreshApps()
+            guard let app = apps.first(where: { $0.bundleIdentifier == bundle }) else { return }
+            selected = app.processIdentifier
+            sample = deep
+        }
+        guard let target else { return }
+        if sample {
+            session.profile(target)
+        } else {
+            session.start(target)
+        }
     }
 
     private var controls: some View {

@@ -68,6 +68,26 @@ private extension Duration {
     }
 }
 
+enum DiagnosisAutostart: Equatable, Sendable {
+    case system
+    case app(String, sample: Bool)
+    case internet
+
+    init?(_ raw: String?) {
+        switch raw {
+        case "1", "system": self = .system
+        case "internet": self = .internet
+        default:
+            guard let parts = raw?.split(separator: ":", omittingEmptySubsequences: false),
+                  parts.count == 2, ["app", "sample"].contains(parts[0]), !parts[1].isEmpty,
+                  parts[1].split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ label in
+                      !label.isEmpty && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+                  }) else { return nil }
+            self = .app(String(parts[1]), sample: parts[0] == "sample")
+        }
+    }
+}
+
 @MainActor @Observable
 final class DiagnosisSession {
     private static var didAutostart = false
@@ -82,11 +102,12 @@ final class DiagnosisSession {
     private(set) var error: String?
     var running: Bool { task != nil }
 
-    func appear() {
+    func takeAutostart() -> DiagnosisAutostart? {
         guard !Self.didAutostart,
-              ProcessInfo.processInfo.environment["MT3K_DIAGNOSIS_AUTOSTART"] == "1" else { return }
+              let request = DiagnosisAutostart(ProcessInfo.processInfo.environment["MT3K_DIAGNOSIS_AUTOSTART"])
+        else { return nil }
         Self.didAutostart = true
-        start(DiagnosisTarget(mode: .mac))
+        return request
     }
 
     func mark() {
