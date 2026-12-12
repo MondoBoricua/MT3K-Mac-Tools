@@ -24,7 +24,7 @@ extension DiagnosisRules {
             return DiagnosisHeadline(text: "El hilo principal estuvo ocupado menos del 30 % del tiempo.",
                 level: .info, check: "Repite la muestra mientras reproduces la pausa.")
         }
-        if let exclusions {
+        if let exclusions, findings.first?.kind != .load {
             return DiagnosisHeadline(text: "No pude aislar la causa.", level: .info,
                 check: findings.first?.check ?? "Repite la medición y pulsa «Lo noté ahora» durante la pausa.",
                 excluded: exclusions)
@@ -58,7 +58,7 @@ extension DiagnosisRules {
         default:
             text = first.title + "."
         }
-        return DiagnosisHeadline(text: text, level: first.level, check: first.check)
+        return DiagnosisHeadline(text: text, level: first.level, check: first.check, excluded: exclusions)
     }
 }
 

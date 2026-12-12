@@ -174,6 +174,11 @@ struct DiagnosisSaturationTests {
             inspect((1...10).map { point($0, load: 120, cpu: cpu, rows: processes(1, cpu: process)) })
         }
         let waiting = measure(10, 1)
+        #expect(waiting.findings.first?.level == .info)
+        #expect(waiting.headline.level == .info)
+        #expect(measure(49.99, 30).findings.first?.level == .info)
+        #expect(measure(50, 20).findings.first?.level == .high)
+        #expect(measure(10, 90).findings.first?.kind == .process)
         #expect(!waiting.headline.text.contains("saturada"))
         #expect(waiting.headline.text.contains("disco"))
         #expect(!waiting.headline.text.contains("node"))
@@ -231,14 +236,34 @@ struct DiagnosisSaturationTests {
         #expect(inspect((1...8).map { point($0, cpu: 5) }).coverage?.notice == nil)
     }
 
+    @Test func peerDecisionSeparatesConnectionErrorsFromUnverifiedResponses() {
+        #expect(!ConnectionCheck.rejectsPeer(nil, failed: true))
+        #expect(ConnectionCheck.rejectsPeer(nil, failed: false))
+        for failed in [true, false] {
+            #expect(ConnectionCheck.rejectsPeer("127.0.0.1", failed: failed))
+            #expect(!ConnectionCheck.rejectsPeer("1.1.1.1", failed: failed))
+        }
+    }
+
+    @Test func repeatedConnectionErrorsProduceNetworkFinding() {
+        var window = inspect((1...15).map { point($0) }).window
+        let rejected = ConnectionCheck.rejectsPeer(nil, failed: true)
+        window.network = ConnectionCheck(interface: nil, timings: Array(repeating: .init(failed: true), count: 5),
+                                         rejectedPeer: rejected)
+        let report = DiagnosisRules(window)
+        #expect(report.headline.text == "Fallaron varias consultas al destino.")
+        #expect(report.findings.first?.observed == "5 de 5 consultas fallaron.")
+        #expect(!report.markdown().contains("No pude verificar el destino"))
+    }
+
     @Test func remoteValidation() {
-        #expect(ConnectionCheck.rejectsPeer("127.0.0.1"))
-        #expect(ConnectionCheck.rejectsPeer("[::1]"))
-        #expect(ConnectionCheck.rejectsPeer("fe80::1"))
-        #expect(!ConnectionCheck.rejectsPeer("1.1.1.1"))
-        #expect(ConnectionCheck.rejectsPeer(nil))
-        #expect(ConnectionCheck.rejectsPeer(""))
-        #expect(ConnectionCheck.rejectsPeer("sin dirección"))
+        #expect(ConnectionCheck.rejectsPeer("127.0.0.1", failed: false))
+        #expect(ConnectionCheck.rejectsPeer("[::1]", failed: false))
+        #expect(ConnectionCheck.rejectsPeer("fe80::1", failed: false))
+        #expect(!ConnectionCheck.rejectsPeer("1.1.1.1", failed: false))
+        #expect(ConnectionCheck.rejectsPeer(nil, failed: false))
+        #expect(ConnectionCheck.rejectsPeer("", failed: false))
+        #expect(ConnectionCheck.rejectsPeer("sin dirección", failed: false))
         #expect(ConnectionCheck.Failure.unresolved.message.contains("conexión"))
         #expect(ConnectionCheck.Failure.privateDestination.message.contains("público"))
         let result = ConnectionCheck(interface: nil, timings: [.init(failed: true)], rejectedPeer: true)
