@@ -144,11 +144,11 @@ enum FlowLocalModelPresentation {
 
     /// Estado al elegir el provider Local SIN precarga: no dice «Preparando»
     /// (nada se está cargando todavía).
-    static func idleStatus(effective: String?) -> String {
-        if let effective, !effective.isEmpty {
-            return "Modelo local \(effective) listo."
+    static func idleStatus(effective: String?, ready: Bool) -> String {
+        guard let effective, !effective.isEmpty else {
+            return "Modelo local sin verificar. Se comprobará al dictar o al pulsar «Descargar modelo»."
         }
-        return "Modelo local sin descargar: se baja al primer dictado (~1.5 GB) o con «Descargar modelo»."
+        return ready ? statusAfterLoad(effective: effective) : statusAfterPreload(model: effective)
     }
 
     /// Tras una carga CONFIRMADA (pipeline cargado): el efectivo manda y limpia

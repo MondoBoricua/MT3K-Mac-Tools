@@ -745,9 +745,9 @@ struct FlowLocalModelPresentationTests {
         #expect(!header.contains("large-v3_turbo"))
         #expect(header.contains("WhisperKit"))
         // Y el estado en reposo no dice «Preparando» si nada se está cargando.
-        let idle = FlowLocalModelPresentation.idleStatus(effective: nil)
+        let idle = FlowLocalModelPresentation.idleStatus(effective: nil, ready: false)
         #expect(!idle.contains("Preparando"))
-        #expect(idle.contains("sin descargar"))
+        #expect(idle.contains("sin verificar"))
     }
 
     @Test("Reintento exitoso: el estado «listo» sobrescribe el error anterior")
@@ -763,7 +763,7 @@ struct FlowLocalModelPresentationTests {
 
     @Test("Con un modelo ya cargado el estado en reposo sigue siendo «listo»")
     func idleStatusWithLoadedModelStaysReady() {
-        #expect(FlowLocalModelPresentation.idleStatus(effective: "openai_whisper-base")
+        #expect(FlowLocalModelPresentation.idleStatus(effective: "openai_whisper-base", ready: true)
             == "Modelo local openai_whisper-base listo.")
     }
 

@@ -32,8 +32,7 @@ final class FlowState: ObservableObject {
     @Published var cleanupModel = FlowTextCleaner.defaultModel
     @Published var localModelLoading = false
     @Published var localModelReady = false
-    /// Nombre del modelo EFECTIVAMENTE cargado (carpeta descargada). nil = no se
-    /// confirmó carga alguna: el encabezado no afirma ningún modelo concreto.
+    /// Carpeta confirmada por WhisperKit. Solo localModelReady confirma la carga.
     @Published private(set) var localEffectiveModel: String?
     @Published var fileTranscriptionBusy = false
     @Published var fileTranscriptionStatus = "Suelta aquí un audio o video, o elige un archivo."
@@ -708,7 +707,7 @@ final class FlowState: ObservableObject {
             status = "Provider local seleccionado."
             providerStatus = "Local: WhisperKit (CoreML) transcribe y gemma3:1b limpia el texto. 100% offline."
             // Sin precarga nada se está cargando: no decir «Preparando».
-            localModelStatus = FlowLocalModelPresentation.idleStatus(effective: localEffectiveModel)
+            localModelStatus = FlowLocalModelPresentation.idleStatus(effective: localEffectiveModel, ready: localModelReady)
             if preload { Task { await preloadLocalModel() } }
         case .groq:
             status = "Provider Groq seleccionado."
