@@ -27,7 +27,8 @@ struct SettingsView: View {
 
             Section("Actualizaciones") {
                 Toggle("Avisar cuando haya una versión nueva", isOn: $updateCheckEnabled)
-                Text("Consulta el último release público una vez al día. No descarga ni instala nada.")
+                    .onChange(of: updateCheckEnabled) { UpdateChecker.shared.settingsChanged() }
+                Text("Consulta GitHub una vez al día. Solo descarga e instala la actualización si lo pides.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

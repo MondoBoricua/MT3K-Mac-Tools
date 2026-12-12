@@ -14,6 +14,7 @@ struct MenuBarContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
+            UpdateNotice(inMenu: true)
             Divider()
             ollamaRow
             if bridge.brewOutdatedCount > 0 {
