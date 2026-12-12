@@ -615,20 +615,7 @@ struct AppsView: View {
     }
 
     private var updatesDisplayDetail: String {
-        switch updatesDisplay {
-        case .pending:
-            return "Sin verificar: toca Re-verificar para buscar updates vía Homebrew."
-        case .current(let count):
-            return count > 0 ? "\(count) items tienen update vía Homebrew" : "Todo lo detectado está al día"
-        case .stale(let count, let ageMinutes):
-            let base = count > 0
-                ? "Último dato conocido: \(count) items con update"
-                : "Último dato conocido: todo al día"
-            let age = ageMinutes.map { " (hace \($0) min)" } ?? ""
-            return "\(base)\(age). El último re-chequeo falló."
-        case .failed:
-            return "No se pudo verificar Homebrew (falló brew outdated). Reintenta con Re-verificar."
-        }
+        updatesDisplay.detail(lastCheckFailed: brew.outdatedCheckFailed)
     }
 
     private func filteredItems(in category: CatalogCategory) -> [CatalogItem] {

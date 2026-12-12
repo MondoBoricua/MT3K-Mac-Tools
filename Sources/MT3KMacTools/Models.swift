@@ -119,6 +119,37 @@ enum BrewUpdatesDisplay: Equatable {
     /// Falló y nunca hubo un éxito previo: no hay cifra honesta que mostrar.
     case failed
 
+    func detail(lastCheckFailed: Bool) -> String {
+        switch self {
+        case .pending:
+            return "Sin verificar: toca Re-verificar para buscar updates vía Homebrew."
+        case .current(let count):
+            return count > 0 ? "\(count) items tienen update vía Homebrew" : "Todo lo detectado está al día"
+        case .stale(let count, let ageMinutes):
+            let base = count > 0 ? "\(count) con actualización" : "todo al día"
+            let age = ageMinutes.map { " (hace \($0) min)" } ?? ""
+            let failure = lastCheckFailed ? " El último chequeo falló." : ""
+            return "Último dato conocido · \(base)\(age).\(failure)"
+        case .failed:
+            return "No se pudo verificar Homebrew (falló brew outdated). Reintenta con Re-verificar."
+        }
+    }
+
+    var menuSubtitle: String? {
+        switch self {
+        case .pending, .current(0):
+            return nil
+        case .failed:
+            return "Sin verificar · falló el chequeo de brew"
+        case .current(let count):
+            return count == 1 ? "1 paquete con update" : "\(count) paquetes con update"
+        case .stale(let count, let ageMinutes):
+            let packages = count == 1 ? "1 paquete" : "\(count) paquetes"
+            let age = ageMinutes.map { " (hace \($0) min)" } ?? ""
+            return "Último dato conocido · \(packages)\(age)"
+        }
+    }
+
     static let defaultTTL: TimeInterval = 15 * 60
 
     static func make(
@@ -131,7 +162,7 @@ enum BrewUpdatesDisplay: Equatable {
         guard let checkedAt else { return lastCheckFailed ? .failed : .pending }
         let age = now.timeIntervalSince(checkedAt)
         let ageMinutes = age < 0 ? 0 : Int(age / 60)
-        if lastCheckFailed || age > ttl {
+        if lastCheckFailed || age >= ttl {
             return .stale(count: count, ageMinutes: ageMinutes)
         }
         return .current(count: count)

@@ -16,8 +16,8 @@ struct MenuBarContent: View {
             header
             Divider()
             ollamaRow
-            if bridge.brewOutdatedCount > 0 || bridge.brewOutdatedFailed {
-                brewRow
+            if let brewSubtitle {
+                brewRow(brewSubtitle)
             }
             caffeineRow
             batteryRow
@@ -199,7 +199,7 @@ struct MenuBarContent: View {
         return "Apagado"
     }
 
-    private var brewRow: some View {
+    private func brewRow(_ brewSubtitle: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "shippingbox.fill")
                 .foregroundColor(.orange)
@@ -220,22 +220,9 @@ struct MenuBarContent: View {
         }
     }
 
-    /// "1 paquete con update" en éxito; en fallo nunca "0": se muestra el último
-    /// dato conocido con su edad o "Sin verificar" si nunca hubo éxito.
-    private var brewSubtitle: String {
-        if bridge.brewOutdatedFailed {
-            if let checkedAt = bridge.brewOutdatedCheckedAt {
-                let minutes = max(0, Int(Date().timeIntervalSince(checkedAt) / 60))
-                let base = bridge.brewOutdatedCount == 1
-                    ? "Último dato conocido: 1 paquete"
-                    : "Último dato conocido: \(bridge.brewOutdatedCount) paquetes"
-                return "\(base) (hace \(minutes) min)"
-            }
-            return "Sin verificar: falló el chequeo de brew"
-        }
-        return bridge.brewOutdatedCount == 1
-             ? "1 paquete con update"
-             : "\(bridge.brewOutdatedCount) paquetes con update"
+    private var brewSubtitle: String? {
+        BrewUpdatesDisplay.make(count: bridge.brewOutdatedCount, checkedAt: bridge.brewOutdatedCheckedAt,
+                                lastCheckFailed: bridge.brewOutdatedFailed, now: Date()).menuSubtitle
     }
 
     private var batteryRow: some View {
