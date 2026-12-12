@@ -1,0 +1,219 @@
+import SwiftUI
+import AppKit
+
+struct DiagnosisView: View {
+    @State private var session = DiagnosisSession()
+    @State private var mode = DiagnosisMode.mac
+    @State private var apps: [DiagnosisApp] = []
+    @State private var selected: Int32?
+    @State private var destination = "https://" + ConnectionCheck.presets[0]
+    @State private var custom = ""
+
+    private var target: DiagnosisTarget? {
+        switch mode {
+        case .mac:
+            return DiagnosisTarget(mode: mode)
+        case .app:
+            return apps.first { $0.id == selected }?.target
+        case .internet:
+            guard let url = ConnectionCheck.destination(destination.isEmpty ? custom : destination) else { return nil }
+            return DiagnosisTarget(mode: mode, url: url)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                controls
+                if let error = session.error {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.amber)
+                }
+                if !session.running {
+                    if let report = session.result {
+                        DiagnosisResults(report: report, previous: session.previous,
+                                         repeatAction: { session.start(report.window.target, comparing: true) },
+                                         save: session.export)
+                    } else {
+                        instructions
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .onAppear(perform: autostart)
+        .onDisappear { session.cancel() }
+        .onChange(of: destination) { session.clear() }
+        .onChange(of: custom) { session.clear() }
+    }
+
+    private func autostart() {
+        guard let request = session.takeAutostart() else { return }
+        switch request {
+        case .system:
+            mode = .mac
+            session.start(.init(mode: .mac))
+        case .internet:
+            mode = .internet
+            let preset = "https://" + ConnectionCheck.presets[0]
+            destination = preset
+            if let url = ConnectionCheck.destination(preset) { session.start(.init(mode: .internet, url: url)) }
+        case .app(let bundle, let deep):
+            mode = .app
+            session.queueApp(.init(bundle: bundle, sample: deep))
+            refreshApps()
+        }
+    }
+
+    // Solo los cambios manuales deben limpiar resultados o errores de inicio.
+    private var modeSelection: Binding<DiagnosisMode> {
+        Binding(get: { mode }, set: { value in
+            session.clear()
+            mode = value
+            if value == .app { refreshApps() }
+        })
+    }
+
+    private var appSelection: Binding<Int32?> {
+        Binding(get: { selected }, set: { value in
+            session.clear()
+            selected = value
+        })
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 32)).foregroundStyle(Theme.gradient)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DIAGNÓSTICO").font(.caption.bold()).tracking(1).foregroundStyle(Theme.accent)
+                    Text("¿Por qué va lenta?").font(.title2.bold())
+                }
+                Spacer()
+                if !session.running {
+                    Button { if let target { session.start(target) } } label: {
+                        Label("Medir 30 s", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(target == nil)
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Qué medir", selection: modeSelection) {
+                    ForEach(DiagnosisMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                if mode == .app { appSelector }
+                if mode == .internet { internetSelector }
+            }
+            .disabled(session.running)
+            if session.running { progress }
+        }
+        .diagnosisCard()
+    }
+
+    private func refreshApps() {
+        let prior = target
+        let pending = session.pendingApp
+        let list = DiagnosisApp.running(including: pending?.bundle)
+        apps = list
+        if pending != nil {
+            selected = session.startQueuedApp(in: list)
+        } else if prior == nil || !list.contains(where: { $0.target == prior }) {
+            selected = nil
+            session.clear()
+        }
+    }
+
+    private var appSelector: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("Aplicación", selection: appSelection) {
+                    Text("Elige una app abierta").tag(Int32?.none)
+                    ForEach(apps) { app in
+                        HStack {
+                            if let icon = app.icon {
+                                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                            }
+                            Text(app.name).lineLimit(1)
+                        }
+                        .tag(Optional(app.id))
+                    }
+                }
+                .labelsHidden()
+                Button("Actualizar lista", systemImage: "arrow.clockwise", action: refreshApps)
+                    .labelStyle(.iconOnly).help("Actualizar apps abiertas")
+                Button("Muestra profunda (10 s)") {
+                    if let target { session.profile(target) }
+                }
+                .disabled(target == nil)
+            }
+            Text("Experimental · La muestra profunda analiza el hilo principal mientras usas la app. El archivo temporal se elimina al terminar.")
+                .font(.callout).foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private var internetSelector: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("Destino", selection: $destination) {
+                    ForEach(ConnectionCheck.presets, id: \.self) { Text($0).tag("https://" + $0) }
+                    Text("Otro sitio…").tag("")
+                }
+                .frame(maxWidth: 320)
+                if destination.isEmpty {
+                    TextField("https://ejemplo.com", text: $custom).textFieldStyle(.roundedBorder)
+                }
+            }
+            if let url = target?.url {
+                Text("Se enviarán 5 solicitudes HEAD a \(url.absoluteString)").textSelection(.enabled)
+            } else {
+                Text("Usa una URL HTTPS pública sin credenciales, con el puerto estándar.").foregroundStyle(Theme.amber)
+            }
+        }
+    }
+
+    private var progress: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !session.sampling { ProgressView(value: Double(session.progress), total: 15) }
+            HStack {
+                if session.sampling {
+                    ProgressView().controlSize(.small)
+                    Text("Usa la app mientras se analiza el hilo principal…")
+                } else {
+                    Text(session.progress == 15 ? "Preparando el resumen…" : "Midiendo · \(session.measuredSeconds) s · \(session.progress)/15 intervalos · hasta 75 s")
+                        .monospacedDigit()
+                    if !session.marks.isEmpty {
+                        Label("\(session.marks.count)", systemImage: "flag.fill").foregroundStyle(Theme.amber)
+                    }
+                    Spacer()
+                    Button("Lo noté ahora", systemImage: "flag") { session.mark() }
+                        .disabled(session.progress == 15)
+                }
+                Button("Cancelar", role: .cancel) { session.cancel() }.keyboardShortcut(.cancelAction)
+            }
+        }
+    }
+
+    private var instructions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Reproduce la pausa", systemImage: "clock").font(.headline)
+            Text("Inicia la medición y trabaja como de costumbre. Pulsa «Lo noté ahora» si vuelve a ocurrir.")
+            Divider()
+            Label("Compara un solo cambio", systemImage: "arrow.left.arrow.right").font(.headline)
+            Text("Verás CPU, presión de memoria y actividad de swap. Después podrás repetir la prueba y comparar ambas ventanas.")
+            Text("Los resultados se quedan en memoria. Solo se guarda un resumen si lo exportas.")
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .diagnosisCard()
+    }
+}
+
+extension View {
+    func diagnosisCard() -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.bgCard, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
+    }
+}

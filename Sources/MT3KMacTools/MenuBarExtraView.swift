@@ -7,6 +7,7 @@ struct MenuBarContent: View {
     @EnvironmentObject var loginItem: LoginItemState
     @EnvironmentObject var battery: BatteryGuardState
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("selectedPane") private var selection: ContentView.Pane = .browsers
     @AppStorage("batteryGuardEnabled") private var batteryGuardEnabled = false
     @AppStorage("batteryGuardLimit") private var batteryGuardLimit = 80.0
     @AppStorage("batteryGuardResumeBelow") private var batteryGuardResumeBelow = 75.0
@@ -14,10 +15,11 @@ struct MenuBarContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
+            UpdateNotice(inMenu: true)
             Divider()
             ollamaRow
-            if bridge.brewOutdatedCount > 0 {
-                brewRow
+            if let brewSubtitle {
+                brewRow(brewSubtitle)
             }
             caffeineRow
             batteryRow
@@ -66,6 +68,7 @@ struct MenuBarContent: View {
     }
 
     private var cpuDetail: String {
+        guard bridge.cpuTotal >= 0 else { return "Sin lectura" }
         var parts = [String(format: "%.0f%% uso", bridge.cpuTotal)]
         if !bridge.cpuTempC.isNaN {
             parts.append("\(Int(bridge.cpuTempC))°C")
@@ -75,6 +78,7 @@ struct MenuBarContent: View {
     }
 
     private var cpuColor: Color {
+        guard bridge.cpuTotal >= 0 else { return .secondary }
         if bridge.cpuTotal > 85 { return .red }
         if bridge.cpuTotal > 65 { return .orange }
         return .green
@@ -108,7 +112,7 @@ struct MenuBarContent: View {
         if bridge.gpuMemoryGB > 0 {
             parts.append(String(format: "%.1f GB", bridge.gpuMemoryGB))
         }
-        return parts.isEmpty ? "Sin datos de GPU" : parts.joined(separator: " · ")
+        return parts.isEmpty ? "Sin lectura" : parts.joined(separator: " · ")
     }
 
     private var gpuColor: Color {
@@ -140,7 +144,7 @@ struct MenuBarContent: View {
     }
 
     private var ramDetail: String {
-        guard bridge.ramTotalGB > 0 else { return "Sin datos" }
+        guard bridge.ramTotalGB > 0 else { return "Sin lectura" }
         let usedPercent = (bridge.ramUsedGB / max(bridge.ramTotalGB, 1)) * 100
         return String(format: "%.1f/%.0f GB · %.0f%% usado", bridge.ramUsedGB, bridge.ramTotalGB, usedPercent)
     }
@@ -160,11 +164,12 @@ struct MenuBarContent: View {
     }
 
     private var diskDetail: String {
-        guard bridge.diskTotalGB > 0 else { return "Sin datos" }
+        guard bridge.diskTotalGB > 0 else { return "Sin lectura" }
         return String(format: "%.0f%% usado · %.0f GB libres", bridge.diskUsedPercent, bridge.diskFreeGB)
     }
 
     private var diskColor: Color {
+        guard bridge.diskTotalGB > 0 else { return .secondary }
         if bridge.diskUsedPercent > 90 { return .red }
         if bridge.diskUsedPercent > 80 { return .orange }
         return .green
@@ -199,7 +204,7 @@ struct MenuBarContent: View {
         return "Apagado"
     }
 
-    private var brewRow: some View {
+    private func brewRow(_ brewSubtitle: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "shippingbox.fill")
                 .foregroundColor(.orange)
@@ -207,9 +212,7 @@ struct MenuBarContent: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Homebrew").font(.caption.bold())
-                Text(bridge.brewOutdatedCount == 1
-                     ? "1 paquete con update"
-                     : "\(bridge.brewOutdatedCount) paquetes con update")
+                Text(brewSubtitle)
                     .font(.caption2).foregroundColor(.secondary)
             }
             Spacer()
@@ -220,6 +223,11 @@ struct MenuBarContent: View {
             .buttonStyle(.borderless)
             .help("Abrir MT3K Mac Tools para actualizar desde Apps")
         }
+    }
+
+    private var brewSubtitle: String? {
+        BrewUpdatesDisplay.make(count: bridge.brewOutdatedCount, checkedAt: bridge.brewOutdatedCheckedAt,
+                                lastCheckFailed: bridge.brewOutdatedFailed, now: Date()).menuSubtitle
     }
 
     private var batteryRow: some View {
@@ -347,6 +355,16 @@ struct MenuBarContent: View {
 
     private var actions: some View {
         VStack(alignment: .leading, spacing: 4) {
+            Button {
+                selection = .diagnosis
+                NSApp.activate()
+                openWindow(id: "main")
+            } label: {
+                Label("¿Por qué va lenta?", systemImage: "waveform.path.ecg")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+
             Button(action: openMainWindow) {
                 Label("Abrir MT3K Mac Tools", systemImage: "app.fill")
                     .frame(maxWidth: .infinity, alignment: .leading)

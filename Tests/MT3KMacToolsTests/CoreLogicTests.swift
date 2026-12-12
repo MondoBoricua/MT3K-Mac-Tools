@@ -496,7 +496,7 @@ struct SystemMetricsCacheTests {
         var secondStarted = false
         let second = Task {
             secondStarted = true
-            return await cache.value(maxAge: 0, capture: capture)
+            return await cache.value(maxAge: 60, capture: capture)
         }
         while !secondStarted { await Task.yield() }
         releaseCapture?.resume()

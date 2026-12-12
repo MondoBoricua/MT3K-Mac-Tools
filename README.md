@@ -44,13 +44,14 @@ Think **Chris Titus winutil**, but built for macOS, SwiftUI, Homebrew, and the w
 
 ## Download
 
-- **🚀 Ready-to-run app (signed):** patrons ($5+) on [**Patreon**](https://www.patreon.com/MT3K) get the pre-built, code-signed `.app` for every release and support development at the same time. Pre-built binaries are distributed only there.
+- **🚀 Ready-to-run app (signed):** patrons ($5+) on [**Patreon**](https://www.patreon.com/MT3K) support development and get a voice in the roadmap. Since 1.3 the signed, notarized zip is also attached to each [GitHub release](https://github.com/MondoBoricua/MT3K-Mac-Tools/releases), which is what lets the app update itself.
 - **🛠️ Build from source:** free forever. See [Build From Source](#build-from-source).
 
 Requires macOS 14 or later on Apple Silicon. See the [changelog](CHANGELOG.md) for what is new.
 
 ## What It Does
 
+- **Diagnóstico** compares two 30-second captures of CPU, memory pressure and swap activity. You can also sample an app’s main thread or time five HEAD requests to a public HTTPS destination, then export a redacted Markdown report.
 - Installs from a curated **172-item catalog** across Browsers, AI/Coding, Dev, Cybersecurity, Productivity, Design, Communication, Cloud, Utilities, and Media.
 - Detects what is already installed through **Homebrew** and `/Applications`.
 - Shows app states directly in the catalog:
@@ -69,7 +70,7 @@ Requires macOS 14 or later on Apple Silicon. See the [changelog](CHANGELOG.md) f
 - **Battery Guard**: charge-limit control on Apple Silicon via a signed privileged helper that enforces the limit autonomously (SMC charge inhibit), even with the app closed. On Macs running macOS 26.4+ where Apple's own Charge Limit owns charging and the SMC charge keys are gone, the pane steps aside: it shows the macOS limit and lets you remove the now-unneeded helper, while Macs with working SMC keys keep every Battery Guard control.
 - **Displays / Power / Stats / Ollama** panes: multi-display brightness & gamma, power management, a live system stats dashboard, and a local Ollama model manager.
 - Menu bar suite: main popover with live CPU/GPU/RAM/disk/battery/Ollama status and quick toggles (Caffeine, Battery Guard), plus optional compact per-metric meters.
-- Asks before deleting anything in the storage cleaner, and tells you when a newer version is out.
+- Asks before deleting anything in the storage cleaner, and tells you when a newer version is out. When the release carries the signed zip it can install it for you after checking that it is a newer, notarized build from the same Developer ID team; otherwise it points to Patreon.
 - Ships as a tiny native `.app` bundle, not a Chromium/webview monster.
 
 ## Highlights
@@ -256,8 +257,8 @@ pkill -f "MT3K Mac Tools"
 MT3K Mac Tools is free and open source. If it saves you time setting up a
 Mac, consider supporting development on [Patreon](https://www.patreon.com/MT3K).
 
-Patrons ($5+) get the **signed pre-built app for every release** and a voice in
-the roadmap. Building from source stays free.
+Patrons ($5+) keep the project going and get a voice in the roadmap. Building
+from source stays free.
 
 ## License
 

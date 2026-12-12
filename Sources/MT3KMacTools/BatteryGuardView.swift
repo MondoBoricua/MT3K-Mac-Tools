@@ -3,28 +3,6 @@ import Darwin
 import Foundation
 import SwiftUI
 
-struct BatteryReading {
-    var percent: Int = 0
-    var chargingState: String = "unknown"
-    var powerSource: String = "unknown"
-    var hasBattery = false
-
-    var adapterConnected: Bool {
-        powerSource.localizedCaseInsensitiveContains("AC")
-    }
-}
-
-struct BatterySMCProbe {
-    var chargeInhibit = false
-    var forceDischarge = false
-    var bclm = false
-    var chargingInhibited = false
-    var forceDischarging = false
-    var bclmValue: String = "unavailable"
-
-    var hasModernControl: Bool { chargeInhibit }
-}
-
 @MainActor
 final class BatteryGuardState: ObservableObject {
     private let daemonPath = "/Library/PrivilegedHelperTools/com.mt3k.mac-tools.battery-helper"
@@ -35,6 +13,10 @@ final class BatteryGuardState: ObservableObject {
     @Published var busy = false
     @Published var reading = BatteryReading()
     @Published var probe = BatterySMCProbe()
+    /// El último refresh obtuvo un probe legible del daemon o del helper. Con
+    /// false NO se midió nada: el panel no puede afirmar nada sobre el hardware.
+    @Published private(set) var probeMeasured = false
+    var probeUnavailableText: String? { probeMeasured ? nil : "Sin lectura" }
     @Published var status = "Battery Guard listo."
     @Published var lastAction = "Sin acciones todavía."
     @Published var helperAvailable = false
@@ -79,6 +61,7 @@ final class BatteryGuardState: ObservableObject {
         reading = await battery
         let probeResult = await smcProbe
         probe = probeResult.probe ?? BatterySMCProbe()
+        probeMeasured = probeResult.probe != nil
         helperAvailable = helperURL != nil
         daemonInstalled = FileManager.default.isExecutableFile(atPath: daemonPath)
         daemonReachable = probeResult.viaDaemon
@@ -103,21 +86,47 @@ final class BatteryGuardState: ObservableObject {
            UserDefaults.standard.bool(forKey: "batteryGuardEnabled") {
             UserDefaults.standard.removeObject(forKey: "batteryGuardEnabled")
         }
-        if !reading.hasBattery {
-            status = "No se detectó batería interna."
-        } else if controlMode == .nativeOnly {
-            status = NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit)
-        } else if !helperAvailable {
-            status = "Helper SMC no encontrado en el bundle."
-        } else if !daemonReachable {
-            status = daemonInstalled ? "Helper permanente instalado, pero no responde. Reinstálalo." : "Instala el helper permanente para controlar SMC sin pedir password cada vez."
-        } else if probe.hasModernControl {
-            status = "Control SMC disponible para pausar/reanudar carga."
-        } else if probe.bclm {
-            status = "Control legacy Intel disponible vía BCLM."
-        } else {
-            status = "Este Mac no expone llaves SMC compatibles para control nativo."
+        status = Self.statusMessage(
+            hasBattery: reading.hasBattery,
+            controlMode: controlMode,
+            helperAvailable: helperAvailable,
+            daemonReachable: daemonReachable,
+            daemonInstalled: daemonInstalled,
+            probeMeasured: probeMeasured,
+            probe: probe,
+            nativeLimit: nativeLimit
+        )
+    }
+
+    /// El helper respondió pero el probe no se pudo leer (vacío o truncado): no
+    /// se midió nada, así que el estado NO afirma nada sobre las llaves SMC.
+    nonisolated static let unmeasuredProbeStatus =
+        "El helper no entregó un probe legible; no se pudo medir el control de carga. Reintenta con Refrescar."
+
+    /// Mensaje de estado del panel (puro, testeable). Un probe ausente se describe
+    /// como falta de medición, nunca como hardware incompatible.
+    nonisolated static func statusMessage(
+        hasBattery: Bool,
+        controlMode: ChargeControlMode,
+        helperAvailable: Bool,
+        daemonReachable: Bool,
+        daemonInstalled: Bool,
+        probeMeasured: Bool,
+        probe: BatterySMCProbe,
+        nativeLimit: Int?
+    ) -> String {
+        if !hasBattery { return "No se detectó batería interna." }
+        if controlMode == .nativeOnly { return NativeChargeLimit.nativeOnlyStatus(limit: nativeLimit) }
+        if !helperAvailable { return "Helper SMC no encontrado en el bundle." }
+        if !daemonReachable {
+            return daemonInstalled
+                ? "Helper permanente instalado, pero no responde. Reinstálalo."
+                : "Instala el helper permanente para controlar SMC sin pedir password cada vez."
         }
+        if !probeMeasured { return unmeasuredProbeStatus }
+        if probe.hasModernControl { return "Control SMC disponible para pausar/reanudar carga." }
+        if probe.bclm { return "Control legacy Intel disponible vía BCLM." }
+        return "Este Mac no expone llaves SMC compatibles para control nativo."
     }
 
     func syncDaemonConfig(enabled: Bool, limit: Int, resume: Int) async {
@@ -241,6 +250,12 @@ final class BatteryGuardState: ObservableObject {
                 return true
             }
 
+            // «SMC no compatible» sólo se afirma con un probe MEDIDO; sin medición
+            // el mensaje es distinto (no se infiere capacidad de lo no leído).
+            guard probeMeasured else {
+                status = Self.unmeasuredProbeStatus
+                return false
+            }
             status = "SMC no compatible con control de carga en este equipo."
             return false
         } catch {
@@ -327,12 +342,13 @@ final class BatteryGuardState: ObservableObject {
     /// significa que no se pudo medir nada (el modo no entra en nativeOnly).
     private func readProbe() async -> (probe: BatterySMCProbe?, viaDaemon: Bool) {
         if let raw = try? await runDaemonCommand(args: ["probe"]) {
-            return (parseProbe(raw), true)
+            // Vacía/truncada → nil ("sin probe"): no entra en nativeOnly y no toca la preferencia.
+            return (BatteryProbeParser.parse(raw), true)
         }
         guard let helperURL else { return (nil, false) }
         do {
             let raw = try await runShell(executable: helperURL.path, args: ["probe"])
-            return (parseProbe(raw), false)
+            return (BatteryProbeParser.parse(raw), false)
         } catch {
             return (nil, false)
         }
@@ -430,25 +446,6 @@ final class BatteryGuardState: ObservableObject {
             result.chargingState = "idle"
         }
         return result
-    }
-
-    private func parseProbe(_ raw: String) -> BatterySMCProbe {
-        var probe = BatterySMCProbe()
-        for line in raw.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { continue }
-            let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-            switch parts[0] {
-            case "chargeInhibit": probe.chargeInhibit = value == "true"
-            case "forceDischarge": probe.forceDischarge = value == "true"
-            case "bclm": probe.bclm = value == "true"
-            case "chargingInhibited": probe.chargingInhibited = value == "true"
-            case "forceDischarging": probe.forceDischarging = value == "true"
-            case "bclmValue": probe.bclmValue = value
-            default: break
-            }
-        }
-        return probe
     }
 
     private func writeDaemonInstallScript() throws -> URL {
@@ -647,7 +644,7 @@ struct BatteryGuardView: View {
                     .disabled(state.busy || !state.helperAvailable || !state.reading.hasBattery)
 
                     HStack {
-                        BadgePill(text: controlBadgeText, color: controlBadgeColor)
+                        BadgePill(text: state.probeUnavailableText ?? controlBadgeText, color: controlBadgeColor)
                         BadgePill(text: state.daemonReachable ? "Helper activo" : "Helper requerido", color: state.daemonReachable ? Theme.green : Theme.amber)
                     }
                 }
@@ -736,13 +733,24 @@ struct BatteryGuardView: View {
         }
     }
 
+    private func missingProbeCard(_ title: String, symbol: String, value: String) -> BatteryMetricCard {
+        BatteryMetricCard(title: title, value: value, detail: "Sin datos del helper",
+                          color: Theme.textSecondary, symbol: symbol)
+    }
+
     private var statePanel: some View {
         SystemPanel(title: "Estado", symbol: "waveform.path.ecg") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10)], spacing: 10) {
                 BatteryMetricCard(title: "Batería", value: state.reading.hasBattery ? "\(state.reading.percent)%" : "No data", detail: state.reading.chargingState, color: Theme.green, symbol: "battery.75percent")
-                chargeControlCard
-                BatteryMetricCard(title: "Descarga forzada", value: state.probe.forceDischarge ? "OK" : "No", detail: state.probe.forceDischarging ? "Activa" : "Apagada", color: state.probe.forceDischarge ? Theme.blue : Theme.textSecondary, symbol: "minus.plus.batteryblock.fill")
-                legacyLimitCard
+                if let unknown = state.probeUnavailableText {
+                    missingProbeCard("Control de carga", symbol: "bolt.slash.fill", value: unknown)
+                    missingProbeCard("Descarga forzada", symbol: "minus.plus.batteryblock.fill", value: unknown)
+                    missingProbeCard("Límite legacy", symbol: "cpu.fill", value: unknown)
+                } else {
+                    chargeControlCard
+                    BatteryMetricCard(title: "Descarga forzada", value: state.probe.forceDischarge ? "OK" : "No", detail: state.probe.forceDischarging ? "Activa" : "Apagada", color: state.probe.forceDischarge ? Theme.blue : Theme.textSecondary, symbol: "minus.plus.batteryblock.fill")
+                    legacyLimitCard
+                }
             }
 
             Text(state.status)

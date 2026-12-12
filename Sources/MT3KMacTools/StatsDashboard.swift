@@ -13,7 +13,8 @@ struct ProcessSample: Identifiable, Hashable, Sendable {
 }
 
 struct LiveStats {
-    var cpuTotal: Double = 0
+    var cpuTotal: Double = -1
+    var cpuReason: String?
     var cpuUser: Double = 0
     var cpuSys: Double = 0
     var cpuIdle: Double = 100
@@ -28,7 +29,7 @@ struct LiveStats {
     var memPressureLabel: String = "—"
     var memPressureColor: String = "gray"
 
-    var swapUsedGB: Double = 0
+    var swapUsedGB: Double = -1
     var swapTotalGB: Double = 0
 
     var diskFreeGB: Double = 0
@@ -41,18 +42,18 @@ struct LiveStats {
     var batteryCycles: Int = 0
     var batteryCondition: String = ""
 
-    var loadAvg1: Double = 0
+    var loadAvg1: Double = -1
     var loadAvg5: Double = 0
     var loadAvg15: Double = 0
 
-    var thermalState: Int = 0       // 0=nominal, 4=critical
-    var thermalLabel: String = "Nominal"
+    var thermalState: Int = -1
+    var thermalLabel: String = "Sin lectura"
 
     var temperatureC: String = "—"
     var temperatureSource: String = ""
     var hasTemperature: Bool = false
 
-    var processCount: Int = 0
+    var processCount: Int = -1
     var uptime: String = ""
 
     var topCPU: [ProcessSample] = []
@@ -106,6 +107,7 @@ final class StatsState: ObservableObject {
         // El collector comparte las capturas recientes con el menú.
         // Cada métrica conserva sus valores por defecto en caso de error.
         let cpu = await SystemMetricsCollector.shared.cpu(maxAge: refreshInterval)
+        s.cpuReason = cpu.reason
         s.cpuUser = cpu.user
         s.cpuSys = cpu.sys
         s.cpuIdle = cpu.idle
@@ -296,18 +298,23 @@ struct StatsSection: View {
         }
     }
 
+    private func unavailable(_ name: String, _ reason: String) -> some View {
+        StatsTile(title: name, value: "Sin lectura", detail: reason, symbol: "questionmark.circle",
+                  fill: 0, color: Theme.textSecondary)
+    }
+
     private var kpiGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
-            cpuTile
+            if state.stats.cpuTotal >= 0 { cpuTile } else { unavailable("CPU", state.stats.cpuReason ?? "Esperando la primera lectura") }
             gpuTile
-            ramTile
-            swapTile
-            diskTile
+            if state.stats.ramTotalGB > 0 { ramTile } else { unavailable("RAM", "vm_stat incompleto") }
+            if state.stats.swapUsedGB >= 0 { swapTile } else { unavailable("Swap", "vm.swapusage falló") }
+            if state.stats.diskTotalGB > 0 { diskTile } else { unavailable("Disco", "df sin datos") }
             batteryTile
-            loadTile
-            thermalTile
+            if state.stats.loadAvg1 >= 0 { loadTile } else { unavailable("Carga", "getloadavg falló") }
+            if state.stats.thermalState >= 0 { thermalTile } else { unavailable("Térmico", "Nivel desconocido") }
             tempTile
-            processCountTile
+            if state.stats.processCount > 0 { processCountTile } else { unavailable("Procesos", "ps sin datos") }
             uptimeTile
         }
     }
@@ -333,7 +340,7 @@ struct StatsSection: View {
         let detail = hasGPU
             ? String(format: "Renderer %.0f%% · Tiler %.0f%%\n%.1f GB", state.stats.gpuRendererPercent, state.stats.gpuTilerPercent, state.stats.gpuMemoryGB)
             : "AGX no disponible"
-        return StatsTile(title: "GPU", value: hasGPU ? String(format: "%.0f%%", state.stats.gpuUsagePercent) : "—",
+        return StatsTile(title: "GPU", value: hasGPU ? String(format: "%.0f%%", state.stats.gpuUsagePercent) : "Sin lectura",
                          detail: detail,
                          symbol: "display",
                          fill: hasGPU ? state.stats.gpuUsagePercent / 100.0 : 0,
@@ -362,14 +369,15 @@ struct StatsSection: View {
         switch state.stats.memPressureColor {
         case "red": return Theme.sevCritical
         case "orange": return Theme.amber
+        case "gray": return Theme.textSecondary
         default: return Theme.green
         }
     }
 
     private var swapTile: some View {
         let used = state.stats.swapUsedGB, total = max(state.stats.swapTotalGB, 0.01)
-        return StatsTile(title: "Swap", value: String(format: "%.2f/%.1f GB", used, total),
-                         detail: total < 0.05 ? "Sin swap activo" : "\(Int((used/total)*100))% usado",
+        return StatsTile(title: "Swap ocupado", value: String(format: "%.2f/%.1f GB", used, total),
+                         detail: total < 0.05 ? "Sin swap asignado" : "\(Int((used/total)*100))% usado",
                          symbol: "externaldrive.connected.to.line.below",
                          fill: total > 0 ? used / total : 0,
                          color: used > 0.5 ? Theme.amber : Theme.green)
@@ -386,10 +394,11 @@ struct StatsSection: View {
     @ViewBuilder
     private var batteryTile: some View {
         if state.stats.batteryPercent >= 0 {
+            let cycles = state.stats.batteryCycles
             StatsTile(
                 title: "Batería",
                 value: "\(state.stats.batteryPercent)%",
-                detail: "\(state.stats.batteryCharging ? "Cargando" : (state.stats.batteryOnAC ? "En AC, sin cargar" : "Descargando")) · \(state.stats.batteryCycles) ciclos",
+                detail: "\(state.stats.batteryCharging ? "Cargando" : (state.stats.batteryOnAC ? "En AC, sin cargar" : "Descargando")) · \(cycles < 0 ? "Ciclos sin lectura" : "\(cycles) ciclos")",
                 symbol: state.stats.batteryCharging ? "battery.100.bolt" : "battery.50",
                 fill: Double(state.stats.batteryPercent) / 100.0,
                 color: state.stats.batteryPercent < 20 ? Theme.sevCritical : Theme.green

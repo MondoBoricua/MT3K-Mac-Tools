@@ -32,6 +32,7 @@ enum StatsParsers {
         let topRAM: [ProcessSample]
     }
 
+    // Adaptador de fixtures de pruebas del formato anterior de ps.
     static func processTable(fromPS raw: String, limit: Int) -> ProcessTable {
         let rows = raw.split(whereSeparator: \.isNewline).compactMap { line -> (pid: String, name: String, cpu: Double, bytes: Double)? in
             let parts = line.split(maxSplits: 3, whereSeparator: \.isWhitespace).map(String.init)
@@ -40,6 +41,10 @@ enum StatsParsers {
                   let rss = Int(parts[2]), rss >= 0 else { return nil }
             return (parts[0], (parts[3] as NSString).lastPathComponent, cpu, Double(rss) * 1024)
         }
+        return processTable(rows: rows, limit: limit)
+    }
+
+    static func processTable(rows: [(pid: String, name: String, cpu: Double, bytes: Double)], limit: Int) -> ProcessTable {
         let count = max(0, limit)
         let cpu = rows.sorted { $0.cpu > $1.cpu }.prefix(count).map {
             ProcessSample(id: "\($0.pid)-\($0.name)", pid: $0.pid, name: $0.name,
@@ -62,14 +67,18 @@ enum StatsParsers {
     /// Exige la key exacta "CycleCount": el substring aparece también en
     /// "DesignCycleCount9C" (~1000), que antes sobreescribía el valor real.
     static func cycleCount(fromIoreg raw: String) -> Int {
+        measuredCycles(raw) ?? 0
+    }
+
+    static func measuredCycles(_ raw: String) -> Int? {
         // La key también aparece embebida en la línea "BatteryData" = {...}; sólo vale
         // la línea cuya key propia es CycleCount.
         for line in raw.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("\"CycleCount\"") else { continue }
-            return Int(trimmed.filter { $0.isNumber }) ?? 0
+            return Int(trimmed.filter { $0.isNumber })
         }
-        return 0
+        return nil
     }
 
     /// Estado de carga desde `pmset -g batt`. "not charging" (pausado por un límite) y
@@ -105,29 +114,24 @@ enum StatsParsers {
         var usedGB: Double { appGB + wiredGB + compressedGB }
     }
 
-    /// Memoria usada desde la salida de `vm_stat` (page size autodetectado; default 16384 en Apple Silicon).
+    /// Compatibilidad con el parser original. Las capturas consumen la lectura validada.
     static func memory(fromVMStat raw: String) -> VMStatMemory {
-        let pageSize: Double = {
-            if let line = raw.split(whereSeparator: \.isNewline).first(where: { $0.contains("page size of") }),
-               let match = String(line).range(of: #"page size of (\d+)"#, options: .regularExpression) {
-                return Double(String(line[match]).filter(\.isNumber)) ?? 16384
-            }
-            return 16384
-        }()
+        measuredMemory(raw) ?? VMStatMemory(appGB: .nan, wiredGB: .nan, compressedGB: .nan)
+    }
 
-        func pages(_ key: String) -> Double {
-            for line in raw.split(whereSeparator: \.isNewline) where line.contains(key) {
-                return Double(line.filter { $0.isNumber }) ?? 0
-            }
-            return 0
+    static func measuredMemory(_ raw: String) -> VMStatMemory? {
+        let lines = raw.split(whereSeparator: \.isNewline)
+        guard let header = lines.first, let start = header.range(of: "page size of ")?.upperBound,
+              let pageSize = UInt64(header[start...].prefix(while: \.isNumber)), pageSize > 0 else { return nil }
+        func gib(_ key: String) -> Double? {
+            guard let line = lines.first(where: { $0.hasPrefix(key) }),
+                  let pages = UInt64(line.dropFirst(key.count).trimmingCharacters(in: CharacterSet(charactersIn: " \t.")))
+            else { return nil }
+            return Double(pages) * Double(pageSize) / 1_073_741_824
         }
-
-        let gb = 1_073_741_824.0
-        return VMStatMemory(
-            appGB: pages("Pages active") * pageSize / gb,
-            wiredGB: pages("Pages wired down") * pageSize / gb,
-            compressedGB: pages("Pages occupied by compressor") * pageSize / gb
-        )
+        guard let active = gib("Pages active:"), let wired = gib("Pages wired down:"),
+              let compressed = gib("Pages occupied by compressor:") else { return nil }
+        return VMStatMemory(appGB: active, wiredGB: wired, compressedGB: compressed)
     }
 
     /// "vm.swapusage: total = 2048.00M  used = 0.00M ..." → GB.
@@ -148,7 +152,8 @@ enum StatsParsers {
             guard cols.count >= 4,
                   let totalKB = Double(cols[1]),
                   let usedKB = Double(cols[2]),
-                  let freeKB = Double(cols[3]) else { continue }
+                  let freeKB = Double(cols[3]), totalKB.isFinite, totalKB > 0,
+                  usedKB.isFinite, usedKB >= 0, freeKB.isFinite, freeKB >= 0, usedKB + freeKB > 0 else { continue }
             return (
                 freeGB: freeKB / 1_048_576.0,
                 totalGB: totalKB / 1_048_576.0,
