@@ -11,8 +11,8 @@ struct DiagnosisSaturationTests {
     }
 
     private func point(_ id: Int, seconds: Double = 2, load: Double? = nil, cpu: Double = 20,
-                       rows: [DiagnosisProcess.Usage]? = nil) -> DiagnosisInterval {
-        .init(id: id, elapsed: seconds, cpu: cpu, pressure: 1, swap: .init(ins: 0, outs: 0),
+                       system: Double? = 0, rows: [DiagnosisProcess.Usage]? = nil) -> DiagnosisInterval {
+        .init(id: id, elapsed: seconds, cpu: cpu, systemCPU: system, pressure: 1, swap: .init(ins: 0, outs: 0),
               occupied: 0, thermal: 0, disk: 50, processes: rows ?? processes(1),
               load: load, processCount: 1525)
     }
@@ -41,7 +41,7 @@ struct DiagnosisSaturationTests {
 
     @Test func adaptiveWindow() {
         #expect(DiagnosisCadence.next(after: 0, now: 0.4, count: 0) == 2)
-        #expect(DiagnosisCadence.next(after: 2, now: 7, count: 1) == 7)
+        #expect(DiagnosisCadence.next(after: 2, now: 7, count: 1) == 7.5)
         #expect(DiagnosisCadence.next(after: 7, now: 7.2, count: 2) == 9)
         #expect(DiagnosisCadence.next(after: 73, now: 74, count: 9) == nil)
         #expect(DiagnosisCadence.next(after: 30, now: 31, count: 15) == nil)
@@ -49,6 +49,7 @@ struct DiagnosisSaturationTests {
         let run = inspect(points)
         #expect(run.window.duration == 75)
         #expect(run.window.medianDuration == 8)
+        #expect(run.window.slowMeasurement?.contains("a todo") == false)
         #expect(run.window.slowMeasurement?.contains("8.0 s") == true)
         #expect(run.sustained == 8)
         #expect(run.findings.first?.kind == .busy)
@@ -70,7 +71,7 @@ struct DiagnosisSaturationTests {
 
     @Test func loadBoundaries() {
         func report(_ load: Double, _ n: Int) -> DiagnosisRules {
-            inspect((1...15).map { point($0, load: $0 <= n ? load : 10) })
+            inspect((1...15).map { point($0, load: $0 <= n ? load : 10, cpu: 50) })
         }
         #expect(report(23.99, 15).findings.isEmpty)
         #expect(report(24, 11).findings.isEmpty)
@@ -123,11 +124,12 @@ struct DiagnosisSaturationTests {
         #expect(run.findings.compactMap(\.coverageNote) == [note])
         #expect(run.markdown().contains(note))
         #expect(!run.markdown().contains("privado"))
-        let half = inspect((1...8).map { point($0, cpu: 25, rows: rows) })
+        let boundary = processes(10, cpu: 24)
+        let half = inspect((1...8).map { point($0, cpu: 40, rows: boundary) })
         #expect(half.coverage?.fraction == 0.5)
         #expect(half.coverage?.notice == nil)
-        #expect(inspect((1...8).map { point($0, cpu: 25.01, rows: rows) }).coverage?.notice != nil)
-        #expect(inspect((1...8).map { point($0, cpu: 24, rows: rows) }).coverage?.notice == nil)
+        #expect(inspect((1...8).map { point($0, cpu: 40.01, rows: boundary) }).coverage?.notice != nil)
+        #expect(inspect((1...8).map { point($0, cpu: 39.99, rows: boundary) }).coverage?.notice == nil)
     }
 
     @Test func attributionWeightsTimeAndSkipsInvalidOrScopedReadings() throws {
@@ -167,18 +169,85 @@ struct DiagnosisSaturationTests {
         #expect(note.contains("desaparecieron ≈ 0.5 por segundo"))
     }
 
+    @Test func highLoadWithLittleCPU() {
+        func measure(_ cpu: Double, _ process: Double) -> DiagnosisRules {
+            inspect((1...10).map { point($0, load: 120, cpu: cpu, rows: processes(1, cpu: process)) })
+        }
+        let waiting = measure(10, 1)
+        #expect(!waiting.headline.text.contains("saturada"))
+        #expect(waiting.headline.text.contains("disco"))
+        #expect(!waiting.headline.text.contains("node"))
+        #expect(waiting.findings.first?.details == nil)
+        #expect(!measure(49.99, 30).headline.text.contains("saturada"))
+        #expect(measure(50, 20).headline.text.contains("saturada"))
+        #expect(measure(50, 20).headline.text.contains("node"))
+        #expect(!measure(50, 19.99).headline.text.contains("node"))
+    }
+
+    @Test func globalLoadIsOnlyContextForAnApp() throws {
+        for cpu in [1.0, 40, 90] {
+            let points = (1...10).map { point($0, load: 480, cpu: 90, rows: processes(1, cpu: cpu)) }
+            let run = DiagnosisRules(.init(target: .init(mode: .app), intervals: points, marks: [], cores: 12))
+            let expected: DiagnosisFinding.Kind = cpu < 15 ? .appIdle : (cpu > 80 ? .appBusy : .appActivity)
+            #expect(run.findings.first?.kind == expected)
+            let load = try #require(run.findings.first { $0.kind == .load })
+            #expect(load.level == .info)
+            #expect(load.observed.contains("toda la Mac"))
+            #expect(load.details == nil)
+            #expect(!load.check.contains("Pausa"))
+            #expect(!run.headline.text.contains("saturada"))
+        }
+    }
+
+    @Test func unassignedSystemTimeIsNotShortLivedWork() throws {
+        func run(_ total: Double, _ system: Double?) -> DiagnosisRules {
+            inspect((1...8).map {
+                point($0, load: 120, cpu: total, system: system, rows: processes(2, cpu: 60))
+            })
+        }
+        #expect(run(29.99, 0).coverage?.notice == nil)
+        #expect(run(30, 0).coverage?.notice?.contains("vida corta") == true)
+        let system = run(80, 70)
+        let notice = try #require(system.coverage?.notice)
+        #expect(notice.contains("kernel_task"))
+        #expect(!notice.contains("vida corta"))
+        #expect(!system.headline.check.contains("compilación"))
+        #expect(run(80, nil).coverage?.notice?.contains("vida corta") == false)
+        #expect(run(80, 60).coverage?.notice?.contains("vida corta") == false)
+        #expect(run(80, 30).coverage?.notice?.contains("vida corta") == false)
+        #expect(run(80, 29).coverage?.notice?.contains("vida corta") == true)
+    }
+
+    @Test func ignoresOwnReadersForTurnover() throws {
+        func row(_ pid: Int32, _ parent: Int32, _ name: String) -> DiagnosisProcess {
+            .init(id: .init(pid: pid, start: "A"), parent: parent, seconds: 1, rss: 1, name: name, recentCPU: 0)
+        }
+        let own = ProcessInfo.processInfo.processIdentifier
+        let before = [row(1, own, "ps"), row(2, own, "df"), row(3, own, "vm_stat"), row(4, 0, "job")]
+        let after = [row(5, own, "ps"), row(6, 0, "ps"), row(7, 0, "new")]
+        let change = try #require(DiagnosisTurnover(from: before, to: after))
+        #expect(change.appeared == 2)
+        #expect(change.disappeared == 1)
+        #expect(inspect((1...8).map { point($0, cpu: 5) }).coverage?.notice == nil)
+    }
+
     @Test func remoteValidation() {
         #expect(ConnectionCheck.rejectsPeer("127.0.0.1"))
         #expect(ConnectionCheck.rejectsPeer("[::1]"))
         #expect(ConnectionCheck.rejectsPeer("fe80::1"))
         #expect(!ConnectionCheck.rejectsPeer("1.1.1.1"))
-        #expect(!ConnectionCheck.rejectsPeer(nil))
+        #expect(ConnectionCheck.rejectsPeer(nil))
+        #expect(ConnectionCheck.rejectsPeer(""))
+        #expect(ConnectionCheck.rejectsPeer("sin dirección"))
         #expect(ConnectionCheck.Failure.unresolved.message.contains("conexión"))
         #expect(ConnectionCheck.Failure.privateDestination.message.contains("público"))
         let result = ConnectionCheck(interface: nil, timings: [.init(failed: true)], rejectedPeer: true)
         #expect(result.errors == 1)
         var window = inspect((1...15).map { point($0) }).window
         window.network = result
-        #expect(DiagnosisRules(window).headline.text.contains("detuvo"))
+        let report = DiagnosisRules(window)
+        #expect(report.headline.text.contains("No pude verificar el destino"))
+        #expect(report.markdown().contains("No pude verificar el destino"))
+        #expect(!report.markdown().contains("no era pública"))
     }
 }

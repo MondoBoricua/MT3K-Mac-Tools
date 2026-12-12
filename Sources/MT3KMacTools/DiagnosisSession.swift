@@ -2,10 +2,11 @@ import AppKit
 import Observation
 import UniformTypeIdentifiers
 
-private struct DiagnosisReading: Sendable {
-    let time: ContinuousClock.Instant
-    let ticks: StatsParsers.CPUTicks?
-    let rows: MetricReading<[DiagnosisProcess]>
+struct DiagnosisReading: Sendable {
+    let startedAt: ContinuousClock.Instant
+    let snapshot: SystemMetricsCollector.ProcessSnapshot
+    var time: ContinuousClock.Instant { snapshot.finishedAt }
+    var rows: MetricReading<[DiagnosisProcess]> { snapshot.rows }
     let swap: MetricReading<DiagnosisSwap>
     let occupied: MetricReading<Double>
     let disk: MetricReading<SystemMetricsCollector.DiskSnapshot>
@@ -16,16 +17,15 @@ private struct DiagnosisReading: Sendable {
     var threads: [DiagnosisProcess.ID: Int] = [:]
 
     static func capture(using collector: SystemMetricsCollector) async -> Self {
-        let time = ContinuousClock.now
-        let ticks = collector.readCPUTicks()
+        let startedAt = ContinuousClock.now
         let load = SystemInfo.loadAverages?.l1
         let pressure = SystemInfo.pressureReading
         let thermal = SystemInfo.thermalReading
         let occupied = SystemInfo.swapUsage?.usedGB
-        async let rows = collector.processRows(maxAge: 0)
+        async let snapshot = collector.processRows(maxAge: 0)
         async let vm = collector.vmStat(maxAge: 0)
         async let disk = collector.disk(maxAge: 0)
-        return await Self(time: time, ticks: ticks, rows: rows,
+        return await Self(startedAt: startedAt, snapshot: snapshot,
                           swap: MetricReading(DiagnosisSwap.parse(vm), "Faltan contadores de swap"),
                           occupied: MetricReading(occupied, "vm.swapusage falló"), disk: disk,
                           pressure: pressure, thermal: MetricReading(thermal.value?.state, "Estado térmico"),
@@ -35,8 +35,8 @@ private struct DiagnosisReading: Sendable {
     func interval(_ id: Int, from base: Self, root: DiagnosisProcess.ID?) -> DiagnosisInterval {
         let seconds = base.time.duration(to: time).secondsValue
         let delta = base.swap.value.flatMap { swap.value?.delta(from: $0) }
-        let cpu = base.ticks.flatMap { first in
-            ticks.flatMap { StatsParsers.cpuUsage(fromTicks: $0, previous: first) }
+        let cpu = base.snapshot.ticks.flatMap { first in
+            snapshot.ticks.flatMap { StatsParsers.cpuUsage(fromTicks: $0, previous: first) }
         }
         var gaps = [pressure.reason, thermal.reason, rows.reason, occupied.reason, disk.reason,
                     swap.reason, base.rows.reason].compactMap { $0 }
@@ -45,7 +45,7 @@ private struct DiagnosisReading: Sendable {
         if !DiagnosisCadence.validDuration(seconds) { gaps.append("Intervalo fuera de tiempo") }
         let processes = usage(from: base, root: root, elapsed: seconds)
         if processes?.isEmpty != false { gaps.append("Proceso no observado") }
-        return DiagnosisInterval(id: id, elapsed: seconds, cpu: cpu.map { $0.user + $0.sys },
+        return DiagnosisInterval(id: id, elapsed: seconds, cpu: cpu.map { $0.user + $0.sys }, systemCPU: cpu?.sys,
                                  pressure: pressure.value, swap: delta, occupied: occupied.value,
                                  thermal: thermal.value, disk: disk.value?.usedPercent, processes: processes,
                                  freeGiB: disk.value?.free, load: load, processCount: rows.value?.count,
@@ -83,8 +83,9 @@ enum DiagnosisCadence {
 
     static func validDuration(_ elapsed: Double) -> Bool { (1...12).contains(elapsed) }
 
-    static func next(after last: Double, now: Double, count: Int) -> Double? {
-        let next = max(last + step, now)
+    static func next(after last: Double, now: Double, count: Int, psFinished: Double? = nil) -> Double? {
+        // Evitar ráfagas y pares de ps separados por menos del intervalo mínimo.
+        let next = max(last + step, now + 0.5, (psFinished ?? last) + 1)
         return count < intervals && next < limit ? next : nil
     }
 }
@@ -108,8 +109,9 @@ private extension DiagnosisReading {
                     if let pid { reading.collectThreads(pid) }
                     continuation.yield(reading)
                     guard let offset = DiagnosisCadence.next(
-                        after: start.duration(to: reading.time).secondsValue,
-                        now: start.duration(to: .now).secondsValue, count: index
+                        after: start.duration(to: reading.startedAt).secondsValue,
+                        now: start.duration(to: .now).secondsValue, count: index,
+                        psFinished: start.duration(to: reading.time).secondsValue
                     ) else { return }
                     index += 1
                     try await Task.sleep(until: start.advanced(by: .seconds(offset)), clock: .continuous)

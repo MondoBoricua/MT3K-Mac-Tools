@@ -6,8 +6,15 @@ struct DiagnosisTurnover: Sendable {
 
     init?(from previous: [DiagnosisProcess]?, to current: [DiagnosisProcess]?) {
         guard let previous, let current else { return nil }
-        let before = Set(previous.map(\.id))
-        let after = Set(current.map(\.id))
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        func visible(_ rows: [DiagnosisProcess]) -> Set<DiagnosisProcess.ID> {
+            Set(rows.compactMap { row in
+                if row.parent == ownPID && ["ps", "df", "vm_stat"].contains(row.name) { return nil }
+                return row.id
+            })
+        }
+        let before = visible(previous)
+        let after = visible(current)
         let common = before.intersection(after).count
         appeared = after.count - common
         disappeared = before.count - common
@@ -17,6 +24,8 @@ struct DiagnosisTurnover: Sendable {
 struct DiagnosisCoverage: Sendable {
     let fraction: Double
     let activity: String?
+    private let enoughCPU: Bool
+    let possibleShortLivedWork: Bool
 
     init?(_ window: DiagnosisWindow) {
         let points = window.valid
@@ -32,6 +41,15 @@ struct DiagnosisCoverage: Sendable {
         }
         guard measured.isFinite, measured > 0, observed.isFinite, observed >= 0 else { return nil }
         fraction = observed / measured
+        enoughCPU = (window.meanCPU ?? 0) >= 30
+        // Incluso atribuyendo todo lo observado a usuario, debe quedar sin
+        // explicar más de la mitad de la CPU total tras excluir el sistema.
+        let userWork = points.compactMap { point -> Double? in
+            guard let cpu = point.cpu, let sys = point.systemCPU, (0...cpu).contains(sys) else { return nil }
+            return (cpu - sys) * Double(cores) * point.elapsed
+        }
+        possibleShortLivedWork = enoughCPU && userWork.count == points.count
+            && userWork.reduce(0, +) - observed > 0.5 * measured
         let changes = points.compactMap(\.turnover)
         let seconds = points.reduce(0.0) { $0 + $1.elapsed }
         guard changes.count == points.count else {
@@ -45,11 +63,13 @@ struct DiagnosisCoverage: Sendable {
     }
 
     var notice: String? {
-        guard fraction < 0.5 else { return nil }
+        guard enoughCPU, fraction < 0.5 else { return nil }
         let percent = fraction >= 0.4995 ? "menos del 50 %" : "el \(DiagnosisRules.percent(100 * fraction))"
         let message = "Solo se pudo atribuir \(percent) de la CPU total a procesos observados. "
-            + "Gran parte del trabajo puede venir de procesos de vida corta que no llegan a verse entre tomas."
-        return message + (activity.map { " " + $0 } ?? "")
+            + "El tiempo de sistema, incluido kernel_task, no se puede atribuir con precisión a las apps."
+        let explanation = possibleShortLivedWork
+            ? " Parte del trabajo puede venir de procesos de vida corta que no llegan a verse entre tomas." : ""
+        return message + explanation + (activity.map { " " + $0 } ?? "")
     }
 }
 
@@ -100,6 +120,15 @@ struct DiagnosisProgram: Identifiable, Sendable {
 }
 
 extension DiagnosisWindow {
+    var meanCPU: Double? {
+        let points = valid
+        let seconds = points.reduce(0.0) { $0 + $1.elapsed }
+        guard seconds > 0 else { return nil }
+        return points.reduce(0.0) { $0 + ($1.cpu ?? 0) * $1.elapsed } / seconds
+    }
+
+    var hasHighCPU: Bool { (meanCPU ?? 0) >= 50 }
+
     var loadRatio: Double? {
         guard let cores, cores > 0 else { return nil }
         let values = valid.compactMap(\.load)
@@ -113,19 +142,24 @@ extension DiagnosisWindow {
 
     var slowMeasurement: String? {
         guard let medianDuration, medianDuration > 4 else { return nil }
-        return String(format: "Medir tardó %.1f s por toma (lo normal son 2): la Mac está respondiendo lento a todo.",
+        return String(format: "Las lecturas tardan más de lo normal. Mediana de %.1f s por toma (lo normal son 2).",
                       medianDuration)
     }
 }
 
 extension DiagnosisRules {
     var coverageCheck: String? {
-        guard coverage?.notice != nil else { return nil }
+        guard coverage?.possibleShortLivedWork == true else { return nil }
         return "Si iniciaste una compilación, pruebas o un script, pausa esa tarea y repite la medición."
     }
 
-    var programLeaders: String {
-        programs.prefix(3).map { "\($0.label): \(Self.percent($0.average)) de un núcleo" }.joined(separator: " · ")
+    var leadingPrograms: [DiagnosisProgram] {
+        Array(programs.prefix(3).filter { $0.average >= 20 })
+    }
+
+    var programLeaders: String? {
+        guard !leadingPrograms.isEmpty else { return nil }
+        return leadingPrograms.map { "\($0.label): \(Self.percent($0.average)) de un núcleo" }.joined(separator: " · ")
     }
 
     private var loadFinding: Finding? {
@@ -135,11 +169,19 @@ extension DiagnosisRules {
         guard ratios.filter({ $0 >= 2 }).count >= sustained else { return nil }
         let count = window.valid.compactMap(\.processCount).last.map { "\($0) procesos" } ?? "procesos sin lectura"
         let observed = String(format: "Carga media de 1 min · %.1f con %d núcleos, %@", ratio * Double(cores), cores, count)
-        let scope = window.target.mode == .app ? "Solo app e hijos · " : ""
-        return Finding(kind: .load, level: high >= sustained ? .high : .medium, observed: observed,
-            against: "La carga incluye tareas que esperan al disco. No mide solo trabajo de CPU.",
-            check: coverageCheck ?? "Pausa o cierra lo que no necesites ahora de esa lista y repite.",
-            details: scope + programLeaders)
+        let caveat = "La carga puede reflejar esperas de disco u otros recursos, o trabajo que ya terminó."
+        if window.target.mode == .app {
+            return Finding(kind: .load, level: .info, observed: "Dato de toda la Mac. " + observed,
+                against: "La carga global no identifica a esta app como causa.",
+                check: "Compara con el modo Toda la Mac.")
+        }
+        let busy = window.hasHighCPU
+        let check = busy && !leadingPrograms.isEmpty
+            ? "Pausa o cierra lo que no necesites ahora de esa lista y repite."
+            : "Repite la medición en un minuto y compara la carga y la CPU."
+        return Finding(kind: .load, level: busy && high >= sustained ? .high : .medium,
+            observed: observed + " · CPU media \(window.cpuAverage)", against: caveat,
+            check: busy ? coverageCheck ?? check : check, details: busy ? programLeaders : nil)
     }
 
     func saturationFindings() -> [Finding] {

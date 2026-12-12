@@ -34,11 +34,19 @@ final class SystemMetricsCollector {
         let l15: Double
     }
 
+    struct ProcessSnapshot: Sendable {
+        let finishedAt: ContinuousClock.Instant
+        let ticks: StatsParsers.CPUTicks?
+        let rows: MetricReading<[DiagnosisProcess]>
+    }
+
     actor MetricCache<Value: Sendable> {
         private var cached: (value: Value, capturedAt: ContinuousClock.Instant)?
         private var inFlight: Task<Value, Never>?
 
         func value(maxAge: TimeInterval, capture: @escaping @Sendable () async -> Value) async -> Value {
+            // Una captura de diagnóstico no consume ni reemplaza otra ya iniciada.
+            guard maxAge > 0 else { return await capture() }
             if let cached, cached.capturedAt.duration(to: .now) < .seconds(maxAge) {
                 return cached.value
             }
@@ -60,7 +68,7 @@ final class SystemMetricsCollector {
     private let gpuCache = MetricCache<GPUUsageReading?>()
     private let swapCache = MetricCache<MetricReading<SwapSnapshot>>()
     private let loadCache = MetricCache<MetricReading<LoadSnapshot>>()
-    private let processCache = MetricCache<MetricReading<[DiagnosisProcess]>>()
+    private let processCache = MetricCache<ProcessSnapshot>()
     private let vmCache = MetricCache<String>()
     private let cyclesCache = MetricCache<MetricReading<Int>>()
     private var previousTicks: StatsParsers.CPUTicks?
@@ -113,17 +121,21 @@ final class SystemMetricsCollector {
         await vmCache.value(maxAge: maxAge) { await self.run("/usr/bin/vm_stat", []) }
     }
 
-    nonisolated func processRows(maxAge: TimeInterval) async -> MetricReading<[DiagnosisProcess]> {
+    nonisolated func processRows(maxAge: TimeInterval) async -> ProcessSnapshot {
         await processCache.value(maxAge: maxAge) {
             let columns = "pid=,ppid=,lstart=,time=,rss=,%cpu=,comm="
-            let text = await self.run("/bin/ps", ["-A", "-o", columns])
-            let rows = await Task.detached(priority: .utility) { DiagnosisProcess.parse(text) }.value
-            return MetricReading(rows.isEmpty ? nil : rows, "ps sin filas válidas")
+            let text = try? await runShell(executable: "/bin/ps", args: ["-A", "-o", columns], extraEnv: ["LC_ALL": "C"])
+            // Sellar el fin de ps y los ticks juntos, antes de parsear o esperar otros lectores.
+            let finishedAt = ContinuousClock.now
+            let ticks = self.readCPUTicks()
+            let rows = await Task.detached(priority: .utility) { DiagnosisProcess.parse(text ?? "") }.value
+            return ProcessSnapshot(finishedAt: finishedAt, ticks: ticks,
+                                   rows: MetricReading(rows.isEmpty ? nil : rows, "ps sin filas válidas"))
         }
     }
 
     func processes(limit: Int, maxAge: TimeInterval) async -> StatsParsers.ProcessTable {
-        guard let rows = await processRows(maxAge: maxAge).value else {
+        guard let rows = await processRows(maxAge: maxAge).rows.value else {
             return StatsParsers.ProcessTable(count: -1, topCPU: [], topRAM: [])
         }
         return StatsParsers.processTable(rows: rows.map {

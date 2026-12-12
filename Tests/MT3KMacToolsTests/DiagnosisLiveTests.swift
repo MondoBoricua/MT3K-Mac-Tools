@@ -28,9 +28,9 @@ struct DiagnosisLiveTests {
         #expect(window.intervals.count <= DiagnosisCadence.intervals)
         #expect(!report.programs.isEmpty)
         #expect(window.cores == ProcessInfo.processInfo.processorCount)
-        #expect(window.valid.allSatisfy { $0.processCount != nil && $0.load != nil && $0.turnover != nil })
+        #expect(window.valid.allSatisfy { $0.processCount != nil && $0.load != nil && $0.turnover != nil && $0.systemCPU != nil })
         if let ratio = window.loadRatio, ratio >= 5, window.valid.allSatisfy({ ($0.load ?? 0) >= 5 * Double(window.cores ?? 1) }) {
-            #expect(report.headline.text.contains("saturada"))
+            #expect(report.headline.text.contains("saturada") == ((window.meanCPU ?? 0) >= 50))
         }
     }
 

@@ -17,6 +17,7 @@ struct DiagnosisInterval: Sendable, Identifiable {
     let id: Int
     let elapsed: Double
     let cpu: Double?
+    var systemCPU: Double?
     let pressure: Int?
     let swap: DiagnosisSwap?
     let occupied: Double?
@@ -118,10 +119,11 @@ struct DiagnosisFinding: Sendable, Identifiable {
         case memory = "La Mac está moviendo memoria al disco"
         case thermal = "La Mac está bajo presión térmica"
         case process = "Un proceso mantiene ocupado un núcleo"
-        case load = "Hay muchas más tareas esperando que núcleos"
+        case load = "Carga alta sostenida en toda la Mac"
         case program = "Muchos procesos suman una carga alta"
         case busy = "La Mac está muy ocupada, repartida entre varios procesos"
         case tight = "La memoria está justa"
+        case appActivity = "Actividad de la app durante la medición"
         case appBusy = "La app está trabajando duro"
         case appIdle = "La app casi no usó CPU: si la sentiste lenta, no fue por cálculo"
         case sample = "Hilo principal ocupado"
@@ -152,7 +154,7 @@ struct DiagnosisFinding: Sendable, Identifiable {
     var stopped = false
     var samplePercent: Int?
     var title: String {
-        if stopped { return "La consulta se detuvo por la dirección remota" }
+        if stopped { return ConnectionCheck.unverifiedMessage }
         if kind == .program, let processName { return "Muchos procesos de \(processName) suman una carga alta" }
         guard let samplePercent else { return kind.rawValue }
         return "El hilo principal de \(processName ?? "la app") estuvo ocupado el \(samplePercent) % del tiempo"
@@ -229,7 +231,7 @@ struct DiagnosisRules: Sendable {
         }
         if points.count >= Self.minimumValid {
             items += saturationFindings()
-            items += cpuFindings(points)
+            items += cpuFindings(points, hasLoad: items.contains { $0.kind == .load })
             items += memoryFindings(points)
             let hot = points.filter { ($0.thermal ?? -1) >= 2 }.count
             if hot >= sustained {
@@ -245,22 +247,25 @@ struct DiagnosisRules: Sendable {
                 check: "Repite la medición con la Mac despierta y la app abierta."))
         }
         // Primero gravedad. En empates, pruebas específicas y reversibles antes que cambios generales.
-        let order: [Finding.Kind] = [.load, .sample, .appBusy, .appIdle, .network, .firstByte, .dns, .connection,
+        let order: [Finding.Kind] = [.load, .sample, .appBusy, .appIdle, .appActivity, .network, .firstByte, .dns, .connection,
                                      .program, .process, .busy, .memory, .tight, .thermal, .insufficient, .disk, .occupied, .tunnel]
         let levels: [Finding.Level] = [.high, .medium, .info]
         return Array(items.sorted { a, b in
             if a.level != b.level {
                 return (levels.firstIndex(of: a.level) ?? levels.count) < (levels.firstIndex(of: b.level) ?? levels.count)
             }
+            if window.target.mode == .app, a.kind == .load || b.kind == .load {
+                return b.kind == .load && a.kind != .load
+            }
             return (order.firstIndex(of: a.kind) ?? order.count) < (order.firstIndex(of: b.kind) ?? order.count)
         }.prefix(3))
     }
 
-    private func cpuFindings(_ points: [DiagnosisInterval]) -> [Finding] {
+    private func cpuFindings(_ points: [DiagnosisInterval], hasLoad: Bool) -> [Finding] {
         if window.target.mode == .app {
             let cpu = window.familyCPU
             let active = cpu.filter { $0 > 80 }.count
-            let average = cpu.reduce(0, +) / Double(points.count)
+            let average = window.meanFamilyCPU
             let observed = "App e hijos · media de \(Self.percent(average)) de un núcleo."
             if active >= sustained {
                 return [Finding(kind: .appBusy, level: .medium,
@@ -272,6 +277,11 @@ struct DiagnosisRules: Sendable {
                 return [Finding(kind: .appIdle, level: .info, observed: observed,
                     against: "Una media baja puede ocultar picos cortos o esperas del hilo principal.",
                     check: "Usa la Muestra profunda mientras reproduces el problema, o el modo Internet.")]
+            }
+            if hasLoad {
+                return [Finding(kind: .appActivity, level: .info, observed: observed,
+                    against: "La media puede ocultar picos breves o esperas del hilo principal.",
+                    check: "Usa la Muestra profunda mientras reproduces la pausa.")]
             }
             return []
         }
@@ -288,8 +298,8 @@ struct DiagnosisRules: Sendable {
         return [Finding(kind: .busy, level: heavy >= sustained ? .high : .medium,
             observed: "CPU total media de \(window.cpuAverage). Al menos 60 % en \(busy) de \(points.count) intervalos.",
             against: "Ningún proceso superó el 80 % de un núcleo en al menos el 80 % de los intervalos.",
-            check: coverageCheck ?? "Pausa la primera tarea de la lista si la iniciaste tú, o cierra su app, y repite.",
-            processName: programs.first?.label, details: programLeaders)]
+            check: coverageCheck ?? "Pausa una tarea que iniciaste y repite la medición.",
+            processName: leadingPrograms.first?.label, details: programLeaders)]
     }
 
     private func memoryFindings(_ points: [DiagnosisInterval]) -> [Finding] {
@@ -341,8 +351,8 @@ struct DiagnosisRules: Sendable {
         var items: [Finding] = []
         if network.rejectedPeer {
             return [Finding(kind: .network, level: .medium,
-                observed: "Prueba detenida tras \(network.timings.count) consultas. La dirección remota no era pública.",
-                against: "La dirección observada puede ser la de un proxy.",
+                observed: "La prueba se interrumpió tras \(network.timings.count) de 5 consultas.",
+                against: "Faltó una dirección remota pública verificable. La conexión puede pasar por un proxy.",
                 check: "Comprueba la conexión y elige otro destino público.", stopped: true)]
         }
         if network.errors >= 2 {
