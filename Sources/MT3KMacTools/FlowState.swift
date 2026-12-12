@@ -160,12 +160,12 @@ final class FlowState: ObservableObject {
             let cleaned = await cleanupTranscription(text)
             guard !Task.isCancelled else { return }
             appendHistory(raw: text, cleaned: cleaned, durationSecs: duration, audioPath: audioPath)
-            paste(cleaned, targetPID: targetPID)
+            let pasted = paste(cleaned, targetPID: targetPID)
             if isLocal {
                 let detected = (activeLanguage == .automatic) ? " · detectó: \(localTranscriber.lastDetectedLanguage ?? "?")" : ""
-                status = "Dictado pegado (local)\(detected)."
+                status = pasted ? "Dictado pegado (local)\(detected)." : "No pude escribir el portapapeles; el dictado quedó en el history."
             } else {
-                status = "Dictado pegado con \(activeProvider.rawValue)."
+                status = pasted ? "Dictado pegado con \(activeProvider.rawValue)." : "No pude escribir el portapapeles; el dictado quedó en el history."
             }
             cursorHUD.hide()
         } catch {
@@ -586,20 +586,14 @@ final class FlowState: ObservableObject {
     }
 
 
-    private var pasteRestoreTask: Task<Void, Never>?
+    private let clipboardCoordinator = FlowClipboardCoordinator()
     private var transcriptionTask: Task<Void, Never>?
 
-    private func paste(_ text: String, targetPID: pid_t?) {
-        let pasteboard = NSPasteboard.general
-        // Cancel any pending restore from a previous dictation BEFORE touching the
-        // pasteboard, so a rapid second dictation isn't clobbered by its delayed restore.
-        pasteRestoreTask?.cancel()
-        pasteRestoreTask = nil
-
-        let previous = pasteboard.string(forType: .string)
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        let writtenChangeCount = pasteboard.changeCount
+    /// Escribe el dictado en el portapapeles y envía Cmd+V. Devuelve false si el
+    /// portapapeles se perdió (falló la escritura o una copia ajena nos ganó
+    /// entre la escritura y el chequeo): en ese caso NO se pega nada.
+    private func paste(_ text: String, targetPID: pid_t?) -> Bool {
+        guard clipboardCoordinator.writeForPaste(text) != nil else { return false }
 
         let source = CGEventSource(stateID: .hidSystemState)
         let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)
@@ -614,19 +608,10 @@ final class FlowState: ObservableObject {
             keyUp?.post(tap: .cghidEventTap)
         }
 
-        if let previous {
-            pasteRestoreTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(900))
-                // Only restore if nobody copied anything in between: the pasteboard
-                // changeCount must still be the one from OUR write.
-                guard FlowClipboardRestore.shouldRestore(
-                    ourChangeCount: writtenChangeCount,
-                    currentChangeCount: pasteboard.changeCount,
-                    cancelled: Task.isCancelled) else { return }
-                pasteboard.clearContents()
-                pasteboard.setString(previous, forType: .string)
-            }
-        }
+        // El coordinador conserva el contenido ORIGINAL aunque un dictado más
+        // nuevo re-escriba el portapapeles antes de que esta espera termine.
+        clipboardCoordinator.scheduleRestore()
+        return true
     }
 
     func appendHistory(raw: String, cleaned: String, durationSecs: Double, audioPath: String?) {
@@ -778,16 +763,6 @@ final class FlowState: ObservableObject {
         try script.write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         try openInTerminal(scriptPath: url.path)
-    }
-}
-
-/// Pure decision for FlowState.paste's delayed clipboard restore: the previous
-/// clipboard content is only restored if nobody else wrote to the pasteboard
-/// since our write (our changeCount still matches) and the wait wasn't
-/// cancelled by a newer dictation. Keeps the race testable without AppKit.
-enum FlowClipboardRestore {
-    static func shouldRestore(ourChangeCount: Int, currentChangeCount: Int, cancelled: Bool) -> Bool {
-        !cancelled && ourChangeCount > 0 && currentChangeCount == ourChangeCount
     }
 }
 

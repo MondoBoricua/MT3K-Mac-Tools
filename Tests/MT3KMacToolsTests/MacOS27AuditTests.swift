@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import AppKit
 @testable import MT3KMacTools
 
 // Regresiones de la auditoría macOS 27 (2026-12-12). Cada suite cubre un fix;
@@ -24,6 +25,170 @@ struct FlowClipboardRestoreTests {
     @Test("No restaura con un changeCount degenerado de nuestra escritura")
     func skipsWhenOurCountIsZero() {
         #expect(!FlowClipboardRestore.shouldRestore(ourChangeCount: 0, currentChangeCount: 0, cancelled: false))
+    }
+
+    @Test("ownsClipboard: la generación nuestra sigue vigente si nadie escribió")
+    func ownershipTracksOurGeneration() {
+        #expect(FlowClipboardRestore.ownsClipboard(ourChangeCount: 43, currentChangeCount: 43))
+        #expect(!FlowClipboardRestore.ownsClipboard(ourChangeCount: 43, currentChangeCount: 44))
+        #expect(!FlowClipboardRestore.ownsClipboard(ourChangeCount: 0, currentChangeCount: 0))
+    }
+}
+
+/// Doble de portapapeles para probar la restauración sin tocar NSPasteboard.
+/// Puede intercalar una escritura ajena ("otra app copió B") justo en la lectura
+/// de changeCount que hace el chequeo de propiedad.
+@MainActor
+private final class FlowPasteboardDouble: FlowPasteboard {
+    private(set) var count = 0
+    private(set) var text: String?
+    /// Si está activo, la PRÓXIMA lectura de changeCount intercala una copia
+    /// ajena de "B" (generación nueva + contenido nuevo) antes de responder.
+    var foreignWriteOnNextChangeCountRead = false
+    var shouldFailSetString = false
+
+    var changeCount: Int {
+        if foreignWriteOnNextChangeCountRead {
+            foreignWriteOnNextChangeCountRead = false
+            count += 1
+            text = "B"
+        }
+        return count
+    }
+
+    /// El usuario (u otra app) copía algo: generación nueva + contenido nuevo.
+    func foreignWrite(_ text: String) {
+        count += 1
+        self.text = text
+    }
+
+    func seed(_ text: String) {
+        count += 1
+        self.text = text
+    }
+
+    func string(forType type: NSPasteboard.PasteboardType) -> String? { text }
+
+    func clearContents() -> Int {
+        count += 1
+        text = nil
+        return count
+    }
+
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
+        if shouldFailSetString { return false }
+        text = string
+        return true
+    }
+}
+
+@Suite("Flow: pegado y restauración con doble de portapapeles")
+@MainActor
+struct FlowClipboardCoordinatorTests {
+    private func makeCoordinator(_ double: FlowPasteboardDouble) -> FlowClipboardCoordinator {
+        let coordinator = FlowClipboardCoordinator(pasteboard: double)
+        coordinator.restoreDelay = .milliseconds(10)
+        return coordinator
+    }
+
+    @Test("Una copia ajena intercalada entre la escritura y el chequeo aborta el pegado")
+    func foreignWriteBetweenWriteAndOwnershipCheckPreventsPaste() {
+        let double = FlowPasteboardDouble()
+        double.seed("A")
+        let coordinator = makeCoordinator(double)
+        // "Otra app" copia B justo cuando Flow lee changeCount para el chequeo.
+        double.foreignWriteOnNextChangeCountRead = true
+
+        let generation = coordinator.writeForPaste("D1")
+
+        #expect(generation == nil)           // no se envía Cmd+V: pegaría B
+        #expect(double.text == "B")          // la copia ajena queda intacta
+        #expect(coordinator.pending == nil)  // y no se restaurará A encima de B
+    }
+
+    @Test("Dos dictados en cadena terminan con la copia ORIGINAL del usuario")
+    func chainedDictationsKeepTheOriginalCopy() async {
+        let double = FlowPasteboardDouble()
+        double.seed("A")
+        let coordinator = makeCoordinator(double)
+
+        #expect(coordinator.writeForPaste("D1") != nil)
+        coordinator.scheduleRestore()
+        // El segundo dictado llega antes de que la restauración de A dispare.
+        #expect(coordinator.writeForPaste("D2") != nil)
+        coordinator.scheduleRestore()
+
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(double.text == "A")   // no D1 ni D2: la copia inicial del usuario
+        #expect(coordinator.pending == nil)
+    }
+
+    @Test("Una copia del usuario durante la espera gana: no se restaura encima")
+    func userCopyDuringWaitWins() async {
+        let double = FlowPasteboardDouble()
+        double.seed("A")
+        let coordinator = makeCoordinator(double)
+
+        #expect(coordinator.writeForPaste("D1") != nil)
+        coordinator.scheduleRestore()
+        double.foreignWrite("B")      // el usuario copió B durante los 900 ms
+
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(double.text == "B")
+        #expect(coordinator.pending == nil)
+    }
+
+    @Test("Portapapeles vacío: no hay nada que restaurar")
+    func emptyClipboardSchedulesNothing() async {
+        let double = FlowPasteboardDouble()
+        let coordinator = makeCoordinator(double)
+
+        #expect(coordinator.writeForPaste("D1") != nil)
+        coordinator.scheduleRestore()
+
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(double.text == "D1")   // nadie restauró nada encima
+        #expect(coordinator.pending == nil)
+    }
+
+    @Test("Si la escritura falla no se pega y el original queda en la pendiente")
+    func failedWriteDoesNotPaste() {
+        let double = FlowPasteboardDouble()
+        double.seed("A")
+        let coordinator = makeCoordinator(double)
+        double.shouldFailSetString = true
+
+        #expect(coordinator.writeForPaste("D1") == nil)
+        #expect(double.text == nil)          // el portapapeles quedó vacío tras el clear
+        #expect(coordinator.pending?.snapshot.text == "A")  // recuperable en el próximo pegado
+    }
+
+    @Test("Un dictado que nunca pega no cancela la restauración pendiente")
+    func dictationWithoutPasteKeepsPendingRestoreAlive() async {
+        let double = FlowPasteboardDouble()
+        double.seed("A")
+        let coordinator = makeCoordinator(double)
+
+        #expect(coordinator.writeForPaste("D1") != nil)
+        coordinator.scheduleRestore()
+        // Un segundo dictado empieza y termina SIN pegar: aquí no se llama a
+        // writeForPaste ni scheduleRestore, así que la espera original sigue viva.
+
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(double.text == "A")   // la copia original vuelve igualmente
+    }
+
+    @Test("Snapshot y reescritura en el doble conservan el texto")
+    func snapshotRoundTrip() {
+        let double = FlowPasteboardDouble()
+        double.seed("texto del usuario")
+        let snapshot = FlowClipboardSnapshot(from: double)
+        #expect(snapshot.text == "texto del usuario")
+        #expect(!snapshot.isEmpty)
+
+        _ = double.clearContents()
+        snapshot.write(to: double)
+        #expect(double.text == "texto del usuario")
     }
 }
 
