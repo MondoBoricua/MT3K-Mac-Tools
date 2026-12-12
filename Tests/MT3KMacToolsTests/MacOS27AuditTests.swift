@@ -216,8 +216,8 @@ struct BrewOutdatedTests {
     }
 
     @Test("Los taps del catálogo cuentan como updates (fórmula y cask de tap)")
+    @MainActor
     func consumerMatchesTapPackages() {
-        @MainActor
         func matches(_ entries: [BrewOutdatedEntry], _ method: InstallMethod) -> Bool {
             let state = BrewState()
             state.outdatedPackages = Set(entries)
