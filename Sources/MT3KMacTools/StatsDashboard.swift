@@ -14,6 +14,7 @@ struct ProcessSample: Identifiable, Hashable, Sendable {
 
 struct LiveStats {
     var cpuTotal: Double = -1
+    var cpuReason: String?
     var cpuUser: Double = 0
     var cpuSys: Double = 0
     var cpuIdle: Double = 100
@@ -106,6 +107,7 @@ final class StatsState: ObservableObject {
         // El collector comparte las capturas recientes con el menú.
         // Cada métrica conserva sus valores por defecto en caso de error.
         let cpu = await SystemMetricsCollector.shared.cpu(maxAge: refreshInterval)
+        s.cpuReason = cpu.reason
         s.cpuUser = cpu.user
         s.cpuSys = cpu.sys
         s.cpuIdle = cpu.idle
@@ -303,7 +305,7 @@ struct StatsSection: View {
 
     private var kpiGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
-            if state.stats.cpuTotal >= 0 { cpuTile } else { unavailable("CPU", "Sin delta válido") }
+            if state.stats.cpuTotal >= 0 { cpuTile } else { unavailable("CPU", state.stats.cpuReason ?? "Esperando la primera lectura") }
             gpuTile
             if state.stats.ramTotalGB > 0 { ramTile } else { unavailable("RAM", "vm_stat incompleto") }
             if state.stats.swapUsedGB >= 0 { swapTile } else { unavailable("Swap", "vm.swapusage falló") }

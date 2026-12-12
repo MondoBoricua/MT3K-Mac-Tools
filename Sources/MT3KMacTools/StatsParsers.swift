@@ -32,6 +32,7 @@ enum StatsParsers {
         let topRAM: [ProcessSample]
     }
 
+    // Adaptador de fixtures de pruebas del formato anterior de ps.
     static func processTable(fromPS raw: String, limit: Int) -> ProcessTable {
         let rows = raw.split(whereSeparator: \.isNewline).compactMap { line -> (pid: String, name: String, cpu: Double, bytes: Double)? in
             let parts = line.split(maxSplits: 3, whereSeparator: \.isWhitespace).map(String.init)
