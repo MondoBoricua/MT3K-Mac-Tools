@@ -17,6 +17,8 @@ struct DiagnosisLiveTests {
         let entries = report.findings.map { "\($0.level.rawValue) · \($0.title) · \($0.observed)" }
         let summary = [
             "valid=\(window.valid.count)/\(window.intervals.count) median=\(median) total=\(window.duration)",
+            "coverage=\(report.coverage?.fraction ?? -1) \(report.coverage?.activity ?? "sin tasas")",
+            "notice=\(report.coverage?.notice ?? "sin aviso")",
             "timings=\(durations.joined(separator: ","))",
             "headline=\(report.headline.text)", "check=\(report.headline.check)"
         ] + entries
@@ -25,7 +27,7 @@ struct DiagnosisLiveTests {
         #expect(window.intervals.count <= DiagnosisCadence.intervals)
         #expect(!report.programs.isEmpty)
         #expect(window.cores == ProcessInfo.processInfo.processorCount)
-        #expect(window.valid.allSatisfy { $0.processCount != nil && $0.load != nil })
+        #expect(window.valid.allSatisfy { $0.processCount != nil && $0.load != nil && $0.turnover != nil })
         if let ratio = window.loadRatio, ratio >= 5, window.valid.allSatisfy({ ($0.load ?? 0) >= 5 * Double(window.cores ?? 1) }) {
             #expect(report.headline.text.contains("saturada"))
         }

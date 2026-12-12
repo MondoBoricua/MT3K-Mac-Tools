@@ -1,5 +1,58 @@
 import Foundation
 
+struct DiagnosisTurnover: Sendable {
+    let appeared: Int
+    let disappeared: Int
+
+    init?(from previous: [DiagnosisProcess]?, to current: [DiagnosisProcess]?) {
+        guard let previous, let current else { return nil }
+        let before = Set(previous.map(\.id))
+        let after = Set(current.map(\.id))
+        let common = before.intersection(after).count
+        appeared = after.count - common
+        disappeared = before.count - common
+    }
+}
+
+struct DiagnosisCoverage: Sendable {
+    let fraction: Double
+    let activity: String?
+
+    init?(_ window: DiagnosisWindow) {
+        let points = window.valid
+        guard window.target.mode != .app, let cores = window.cores, cores > 0,
+              points.count >= DiagnosisRules.minimumValid else { return nil }
+        // Ambos acumulados en porcentaje de un núcleo × segundos, sin recortar al ranking visible.
+        var measured = 0.0
+        var observed = 0.0
+        for point in points {
+            guard let cpu = point.cpu, let processes = point.processes else { return nil }
+            measured += cpu * Double(cores) * point.elapsed
+            observed += processes.reduce(0.0) { $0 + $1.cpu } * point.elapsed
+        }
+        guard measured.isFinite, measured > 0, observed.isFinite, observed >= 0 else { return nil }
+        fraction = observed / measured
+        let changes = points.compactMap(\.turnover)
+        let seconds = points.reduce(0.0) { $0 + $1.elapsed }
+        guard changes.count == points.count else {
+            activity = nil
+            return
+        }
+        let entries = Double(changes.reduce(0) { $0 + $1.appeared }) / seconds
+        let exits = Double(changes.reduce(0) { $0 + $1.disappeared }) / seconds
+        activity = String(format: "Entre tomas se observaron ≈ %.1f procesos nuevos por segundo y desaparecieron ≈ %.1f por segundo.",
+                          entries, exits)
+    }
+
+    var notice: String? {
+        guard fraction < 0.5 else { return nil }
+        let percent = fraction >= 0.4995 ? "menos del 50 %" : "el \(DiagnosisRules.percent(100 * fraction))"
+        let message = "Solo se pudo atribuir \(percent) de la CPU total a procesos observados. "
+            + "Gran parte del trabajo puede venir de procesos de vida corta que no llegan a verse entre tomas."
+        return message + (activity.map { " " + $0 } ?? "")
+    }
+}
+
 struct DiagnosisProgram: Identifiable, Sendable {
     let name: String
     let count: Int
@@ -66,6 +119,11 @@ extension DiagnosisWindow {
 }
 
 extension DiagnosisRules {
+    var coverageCheck: String? {
+        guard coverage?.notice != nil else { return nil }
+        return "Si iniciaste una compilación, pruebas o un script, pausa esa tarea y repite la medición."
+    }
+
     var programLeaders: String {
         programs.prefix(3).map { "\($0.label): \(Self.percent($0.average)) de un núcleo" }.joined(separator: " · ")
     }
@@ -80,7 +138,7 @@ extension DiagnosisRules {
         let scope = window.target.mode == .app ? "Solo app e hijos · " : ""
         return Finding(kind: .load, level: high >= sustained ? .high : .medium, observed: observed,
             against: "La carga incluye tareas que esperan al disco. No mide solo trabajo de CPU.",
-            check: "Pausa o cierra lo que no necesites ahora de esa lista y repite.",
+            check: coverageCheck ?? "Pausa o cierra lo que no necesites ahora de esa lista y repite.",
             details: scope + programLeaders)
     }
 

@@ -36,6 +36,9 @@ struct DiagnosisResults: View {
                 Text(app).font(.headline).monospacedDigit()
                 if let prior = baseline?.appSummary { Text("Antes · " + prior).foregroundStyle(Theme.textSecondary) }
             }
+            if let note = report.coverage?.notice, !report.findings.contains(where: { $0.coverageNote != nil }) {
+                Label(note, systemImage: "info.circle").fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(report.findings) { DiagnosisFindingView(finding: $0) }
             if let deep = report.deep, !report.findings.contains(where: { $0.kind == .sample }) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -118,6 +121,9 @@ struct DiagnosisResults: View {
     private var programTable: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Programas · CPU conjunta en porcentaje de un núcleo").font(.headline)
+            if let note = report.coverage?.notice {
+                Label(note, systemImage: "info.circle").font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 7) {
                 GridRow {
                     Text("Ejecutable").frame(maxWidth: .infinity, alignment: .leading)
@@ -241,6 +247,9 @@ private struct DiagnosisFindingView: View {
                     .fixedSize()
             }
             Text(finding.observed).monospacedDigit()
+            if let note = finding.coverageNote {
+                Text(note).fixedSize(horizontal: false, vertical: true)
+            }
             if let details = finding.details { Text(details).font(.callout.bold()).monospacedDigit() }
             Text("En contra · \(finding.against)").foregroundStyle(Theme.textSecondary)
             Label(finding.check, systemImage: "arrow.uturn.backward.circle").font(.callout)

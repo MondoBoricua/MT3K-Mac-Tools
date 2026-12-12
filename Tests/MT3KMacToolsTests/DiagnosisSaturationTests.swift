@@ -109,6 +109,64 @@ struct DiagnosisSaturationTests {
         #expect(run(119, 0.5, 10).headline.text.contains("node ×119"))
     }
 
+    @Test func attributionUsesAllProcessesAndLogicalCores() throws {
+        let rows = (1...10).map { id in
+            DiagnosisProcess.Usage(id: .init(pid: Int32(id), start: "A"), name: "privado\(id)", cpu: 15, rss: 1)
+        }
+        let run = inspect((1...8).map { point($0, load: 480, cpu: 97, rows: rows) })
+        let coverage = try #require(run.coverage)
+        #expect(abs(coverage.fraction - 150 / 1164.0) < 0.0001)
+        let note = try #require(coverage.notice)
+        #expect(note.contains("12.9 %"))
+        #expect(run.headline.check.contains("compilación"))
+        #expect(note.contains("procesos de vida corta"))
+        #expect(run.findings.compactMap(\.coverageNote) == [note])
+        #expect(run.markdown().contains(note))
+        #expect(!run.markdown().contains("privado"))
+        let half = inspect((1...8).map { point($0, cpu: 25, rows: rows) })
+        #expect(half.coverage?.fraction == 0.5)
+        #expect(half.coverage?.notice == nil)
+        #expect(inspect((1...8).map { point($0, cpu: 25.01, rows: rows) }).coverage?.notice != nil)
+        #expect(inspect((1...8).map { point($0, cpu: 24, rows: rows) }).coverage?.notice == nil)
+    }
+
+    @Test func attributionWeightsTimeAndSkipsInvalidOrScopedReadings() throws {
+        let points = (1...9).map { id in
+            point(id, seconds: id == 9 ? 30 : (id <= 4 ? 2 : 6), cpu: 10,
+                  rows: processes(1, cpu: id <= 4 ? 120 : 0))
+        }
+        var window = inspect(points).window
+        #expect(DiagnosisCoverage(window)?.fraction == 0.25)
+        #expect(inspect(Array(points.prefix(7))).coverage == nil)
+        #expect(inspect((1...8).map { point($0, cpu: 0) }).coverage == nil)
+        let app = DiagnosisWindow(target: .init(mode: .app), intervals: points, marks: [], cores: 12)
+        #expect(DiagnosisCoverage(app) == nil)
+        window.cores = 0
+        #expect(DiagnosisCoverage(window) == nil)
+        window.cores = nil
+        #expect(DiagnosisCoverage(window) == nil)
+    }
+
+    @Test func visibleTurnoverCountsReusedPIDAndUsesElapsedTime() throws {
+        func row(_ pid: Int32, _ start: String) -> DiagnosisProcess {
+            .init(id: .init(pid: pid, start: start), parent: 0, seconds: 1, rss: 1, name: "demo", recentCPU: 0)
+        }
+        let before = [row(1, "A"), row(2, "A")]
+        let after = [row(1, "A"), row(2, "B"), row(3, "B")]
+        let delta = try #require(DiagnosisTurnover(from: before, to: after))
+        #expect(delta.appeared == 2)
+        #expect(delta.disappeared == 1)
+        #expect(DiagnosisTurnover(from: nil, to: after) == nil)
+        let points = (1...9).map { id in
+            var interval = point(id, seconds: id == 9 ? 30 : (id <= 4 ? 1 : 3), cpu: 97)
+            interval.turnover = id == 9 ? nil : delta
+            return interval
+        }
+        let note = try #require(inspect(points).coverage?.notice)
+        #expect(note.contains("≈ 1.0 procesos nuevos por segundo"))
+        #expect(note.contains("desaparecieron ≈ 0.5 por segundo"))
+    }
+
     @Test func remoteValidation() {
         #expect(ConnectionCheck.rejectsPeer("127.0.0.1"))
         #expect(ConnectionCheck.rejectsPeer("[::1]"))

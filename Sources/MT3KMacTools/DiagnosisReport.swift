@@ -68,6 +68,7 @@ extension DiagnosisRules {
         }
         if sampleOnly { lines = ["# Diagnóstico · Muestra profunda (10 s)"] }
         if !sampleOnly, let app = window.appSummary { lines.append(app) }
+        if let note = coverage?.notice { lines.append(note) }
         if let markSummary { lines.append(markSummary) }
         if let conclusion { lines.append(conclusion) }
         for finding in findings {

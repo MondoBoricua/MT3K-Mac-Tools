@@ -26,6 +26,7 @@ struct DiagnosisInterval: Sendable, Identifiable {
     var freeGiB: Double?
     var load: Double?
     var processCount: Int?
+    var turnover: DiagnosisTurnover?
     var missing: [String] = []
 
     var valid: Bool {
@@ -144,6 +145,7 @@ struct DiagnosisFinding: Sendable, Identifiable {
     let observed: String
     let against: String
     let check: String
+    var coverageNote: String?
     // Solo para pantalla. El exportador usa campos sin nombres ni identificadores.
     var processName: String?
     var details: String?
@@ -163,6 +165,7 @@ struct DiagnosisRules: Sendable {
     let window: DiagnosisWindow
     let ranks: [DiagnosisRank]
     let programs: [DiagnosisProgram]
+    let coverage: DiagnosisCoverage?
     let sustained: Int
     static let minimumValid = 8
     let residents: [DiagnosisResident]
@@ -177,11 +180,15 @@ struct DiagnosisRules: Sendable {
         self.ranks = ranks
         let valid = window.valid
         self.programs = DiagnosisProgram.rank(valid)
+        self.coverage = DiagnosisCoverage(window)
         self.sustained = (4 * valid.count + 4) / 5
         self.residents = Array(window.residents.prefix(5))
         self.deep = deep
         self.markSummary = Self.markContext(window)
         self.findings = evaluate(valid, appName: appName)
+        if let index = findings.firstIndex(where: { [.load, .busy, .program, .process].contains($0.kind) }) {
+            findings[index].coverageNote = coverage?.notice
+        }
     }
 
     private static func markContext(_ window: DiagnosisWindow) -> String? {
@@ -281,7 +288,7 @@ struct DiagnosisRules: Sendable {
         return [Finding(kind: .busy, level: heavy >= sustained ? .high : .medium,
             observed: "CPU total media de \(window.cpuAverage). Al menos 60 % en \(busy) de \(points.count) intervalos.",
             against: "Ningún proceso superó el 80 % de un núcleo en al menos el 80 % de los intervalos.",
-            check: "Pausa la primera tarea de la lista si la iniciaste tú, o cierra su app, y repite.",
+            check: coverageCheck ?? "Pausa la primera tarea de la lista si la iniciaste tú, o cierra su app, y repite.",
             processName: programs.first?.label, details: programLeaders)]
     }
 

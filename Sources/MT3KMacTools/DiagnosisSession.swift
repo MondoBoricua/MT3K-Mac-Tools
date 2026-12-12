@@ -48,7 +48,9 @@ private struct DiagnosisReading: Sendable {
         return DiagnosisInterval(id: id, elapsed: seconds, cpu: cpu.map { $0.user + $0.sys },
                                  pressure: pressure.value, swap: delta, occupied: occupied.value,
                                  thermal: thermal.value, disk: disk.value?.usedPercent, processes: processes,
-                                 freeGiB: disk.value?.free, load: load, processCount: rows.value?.count, missing: gaps)
+                                 freeGiB: disk.value?.free, load: load, processCount: rows.value?.count,
+                                 turnover: root == nil ? DiagnosisTurnover(from: base.rows.value, to: rows.value) : nil,
+                                 missing: gaps)
     }
 
     func residents(root: DiagnosisProcess.ID?) -> [DiagnosisResident] {

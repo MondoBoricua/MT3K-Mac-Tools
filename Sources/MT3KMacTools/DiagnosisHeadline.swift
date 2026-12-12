@@ -38,13 +38,13 @@ extension DiagnosisRules {
         case .load:
             let ratio = String(format: "%.1f", window.loadRatio ?? 0)
             let leaders = programs.prefix(2).map(\.label).joined(separator: ", ")
-            let scope = window.target.mode == .app ? "En la app" : "Lo que más pesa"
+            let scope = window.target.mode == .app ? "En la app" : "Mayor CPU entre los programas observados"
             text = "Tu Mac está saturada: la carga media es \(ratio) veces el número de núcleos. \(scope): \(leaders)."
         case .busy, .tight:
             let both = findings.contains { $0.kind == .busy } && findings.contains { $0.kind == .tight }
             let state = both ? "Tu Mac está muy ocupada y con la memoria justa" :
                 (first.kind == .busy ? "Tu Mac está muy ocupada" : "La memoria está justa")
-            let resource = first.kind == .busy ? "CPU" : "memoria residente"
+            let resource = first.kind == .busy ? "CPU entre los programas observados" : "memoria residente"
             text = state + (name.map { ", con \($0) a la cabeza en uso de \(resource)." } ?? ".")
         case .process:
             text = "\(name ?? "Un proceso") mantiene ocupado un núcleo."
