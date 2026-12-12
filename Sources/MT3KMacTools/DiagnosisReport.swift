@@ -2,9 +2,7 @@ import Foundation
 
 extension DiagnosisWindow {
     var cpuAverage: String {
-        let values = valid.compactMap(\.cpu)
-        guard !values.isEmpty else { return "Sin lectura" }
-        return DiagnosisRules.percent(values.reduce(0, +) / Double(values.count))
+        meanCPU.map(DiagnosisRules.percent) ?? "Sin lectura"
     }
 
     var pressureCount: Int { valid.filter { ($0.pressure ?? 0) > 1 }.count }
@@ -30,14 +28,20 @@ extension DiagnosisWindow {
         valid.compactMap(\.processes).map { $0.reduce(0.0) { $0 + $1.cpu } }
     }
 
+    var meanFamilyCPU: Double {
+        let points = valid
+        let duration = points.reduce(0.0) { $0 + $1.elapsed }
+        guard duration > 0 else { return 0 }
+        return zip(familyCPU, points).reduce(0.0) { $0 + $1.0 * $1.1.elapsed } / duration
+    }
+
     var appSummary: String? {
         guard target.mode == .app else { return nil }
         let samples = valid.compactMap(\.processes)
         guard let last = samples.last, !samples.isEmpty else { return "App sin lectura" }
-        let cpu = familyCPU
         let threads = last.compactMap(\.threads)
         let count = threads.count == last.count ? String(threads.reduce(0, +)) : "sin lectura"
-        return "App e hijos · CPU media \(DiagnosisRules.percent(cpu.reduce(0, +) / Double(cpu.count))) de un núcleo · "
+        return "App e hijos · CPU media \(DiagnosisRules.percent(meanFamilyCPU)) de un núcleo · "
             + "\(last.count) procesos · Hilos al final \(count)"
     }
 
@@ -72,12 +76,16 @@ extension DiagnosisRules {
         if let markSummary { lines.append(markSummary) }
         if let conclusion { lines.append(conclusion) }
         for finding in findings {
-            lines += ["", "## \(finding.kind.rawValue) · \(finding.level.rawValue)",
+            let heading = finding.stopped ? ConnectionCheck.unverifiedMessage : finding.kind.rawValue
+            lines += ["", "## \(heading) · \(finding.level.rawValue)",
                       finding.observed, "En contra: \(finding.against)", "Prueba: \(finding.check)"]
         }
         if let previous { lines += ["", "## Comparación", window.comparison(previous)] }
         if let network = window.network {
             lines += ["", "## Internet", "Errores: \(network.errors) de \(network.timings.count). Mediana / máximo y cantidad de lecturas."]
+            if network.rejectedPeer && !findings.contains(where: { $0.stopped }) {
+                lines.append(ConnectionCheck.unverifiedMessage)
+            }
             lines += network.rows.map { "- \($0.0): \($0.1)" }
         }
         if let deep, !findings.contains(where: { $0.kind == .sample }) { lines += ["", "## Muestra experimental independiente", deep.summary] }

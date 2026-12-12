@@ -349,6 +349,10 @@ private struct DiagnosisNetworkResults: View {
                 Spacer()
                 Text("Ruta por defecto · \(network.interface ?? "Sin lectura")")
             }
+            if network.rejectedPeer {
+                Label(ConnectionCheck.unverifiedMessage, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.amber)
+            }
             if network.tunnel {
                 Text("Tu tráfico sale por un túnel VPN según la ruta por defecto. Este destino podría usar otra ruta.")
                     .foregroundStyle(Theme.amber)

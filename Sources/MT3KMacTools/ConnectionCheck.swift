@@ -131,9 +131,11 @@ struct ConnectionCheck: Sendable {
 
     // La dirección se conoce después de la petición. Puede corresponder a un proxy.
     static func rejectsPeer(_ remote: String?) -> Bool {
-        guard let remote else { return false }
+        guard let remote else { return true }
         return !publicIP(remote.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
     }
+
+    static let unverifiedMessage = "No pude verificar el destino. La consulta se detuvo."
 
     static func run(_ url: URL?) async throws -> Self? {
         guard let url else { return nil }

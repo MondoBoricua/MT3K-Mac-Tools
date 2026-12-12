@@ -37,9 +37,14 @@ extension DiagnosisRules {
         switch first.kind {
         case .load:
             let ratio = String(format: "%.1f", window.loadRatio ?? 0)
-            let leaders = programs.prefix(2).map(\.label).joined(separator: ", ")
-            let scope = window.target.mode == .app ? "En la app" : "Mayor CPU entre los programas observados"
-            text = "Tu Mac está saturada: la carga media es \(ratio) veces el número de núcleos. \(scope): \(leaders)."
+            if window.hasHighCPU {
+                let leaders = leadingPrograms.prefix(2).map(\.label).joined(separator: ", ")
+                let detail = leaders.isEmpty ? "" : " Mayor CPU entre los programas observados · \(leaders)."
+                text = "Tu Mac está saturada. La carga media es \(ratio) veces el número de núcleos." + detail
+            } else {
+                text = "Carga alta con CPU media de \(window.cpuAverage). Puede haber tareas esperando al disco "
+                    + "u otros recursos, o la carga puede reflejar trabajo ya terminado."
+            }
         case .busy, .tight:
             let both = findings.contains { $0.kind == .busy } && findings.contains { $0.kind == .tight }
             let state = both ? "Tu Mac está muy ocupada y con la memoria justa" :
