@@ -134,8 +134,23 @@ final class FlowState: ObservableObject {
         localModelStatus = "Descargando/cargando \(localModelVariant) (WhisperKit, ~1.5 GB la primera vez)…"
         defer { localModelLoading = false }
         do {
-            try await localTranscriber.preload(model: localModelVariant)
-            publishLocalModelLoaded()
+            let loaded = try await localTranscriber.preload(model: localModelVariant)
+            let effective = FlowLocalTranscriber.resolveEffectiveModel(
+                folderLastComponent: localTranscriber.effectiveModelName,
+                requested: localModelVariant)
+            localEffectiveModel = effective
+            if loaded {
+                // El pipeline quedó cargado de verdad (ya estaba o se cargó ahora).
+                localModelReady = true
+                localModelStatus = FlowLocalModelPresentation.statusAfterLoad(effective: effective)
+            } else {
+                // WhisperKit sólo DESCARGÓ (download sin load): la carga y
+                // compilación reales ocurren con el primer dictado. No decir
+                // "listo": localModelReady queda en false a propósito para que
+                // el aviso de compilación del primer dictado siga apareciendo.
+                localModelReady = false
+                localModelStatus = FlowLocalModelPresentation.statusAfterPreload(model: effective)
+            }
         } catch {
             localModelReady = false
             localModelStatus = "No se pudo cargar el modelo local: \(error.localizedDescription)"

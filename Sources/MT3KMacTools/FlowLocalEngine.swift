@@ -15,6 +15,10 @@ final class FlowLocalTranscriber {
 
     private var pipe: WhisperKit?
     private var loadedModel: String?
+    /// El pipeline está REALMENTE cargado (loadModels corrió). Con la config de
+    /// descarga (`download: true`, sin `load`) WhisperKit NO carga: la carga y
+    /// compilación ocurren con el primer dictado (lazy en runTranscribeTask).
+    private var kitLoaded = false
     private var loadTask: Task<Void, Error>?
 
     /// Name of the model that is ACTUALLY loaded (the downloaded folder, e.g.
@@ -61,6 +65,9 @@ final class FlowLocalTranscriber {
             }
             self?.pipe = kit
             self?.loadedModel = model
+            // La config es download-only: el pipeline queda SIN cargar (la carga
+            // lazy ocurre en el primer transcribe). Registrarlo como no cargado.
+            self?.kitLoaded = false
             // Register the EFFECTIVE model (downloaded folder), not the requested
             // one: with the fallback they can differ and the UI must say so.
             self?.effectiveModelName = FlowLocalTranscriber.resolveEffectiveModel(
@@ -71,9 +78,13 @@ final class FlowLocalTranscriber {
         try await task.value
     }
 
-    /// Downloads + loads the model so the first real dictation is fast.
-    func preload(model: String) async throws {
+    /// Descarga (y carga si faltara) el modelo para la primera transcripción.
+    /// Devuelve true sólo si el pipeline quedó CARGADO: tras una precarga
+    /// normal es false (WhisperKit sólo descargó).
+    func preload(model: String) async throws -> Bool {
+        if pipe != nil, loadedModel == model, kitLoaded { return true }
         try await ensureLoaded(model: model)
+        return kitLoaded
     }
 
     /// Detected language from the last Auto transcription (for UI feedback), e.g. "es"/"en".
@@ -104,6 +115,9 @@ final class FlowLocalTranscriber {
             detectLanguage: resolvedLanguage == nil
         )
         let results: [TranscriptionResult] = try await kit.transcribe(audioPath: audioPath, decodeOptions: options)
+        // runTranscribeTask cargó el pipeline (lazy load medido en WhisperKit):
+        // a partir de aquí el modelo está cargado de verdad.
+        kitLoaded = true
         let text = results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw TranscriberError.empty }
         return text
@@ -136,6 +150,13 @@ enum FlowLocalModelPresentation {
     /// cualquier mensaje anterior (error de un fallo total o «Preparando»).
     static func statusAfterLoad(effective: String) -> String {
         "Modelo local \(effective) listo."
+    }
+
+    /// Tras una PRECARGA normal: WhisperKit sólo DESCARGÓ (`download: true`, sin
+    /// `load`); la compilación y carga reales ocurren con el primer dictado.
+    /// Decir «descargado», nunca «listo»: el pipeline aún no está cargado.
+    static func statusAfterPreload(model: String) -> String {
+        "Modelo local \(model) descargado. La carga y compilación ocurren con el primer dictado (puede tardar varios minutos)."
     }
 }
 

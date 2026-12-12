@@ -697,4 +697,22 @@ struct FlowLocalModelPresentationTests {
         #expect(FlowLocalModelPresentation.idleStatus(effective: "openai_whisper-base")
             == "Modelo local openai_whisper-base listo.")
     }
+
+    @Test("Descarga exitosa sin carga: dice «descargado», nunca «listo»")
+    func preloadOnlyStatesDownloadNotReady() {
+        let status = FlowLocalModelPresentation.statusAfterPreload(model: "large-v3_turbo")
+        #expect(status.contains("descargado"))
+        #expect(!status.contains("listo"))
+        #expect(status.contains("primer dictado"))
+    }
+
+    @Test("Descarga con fallback: el nombre mostrado es el efectivo")
+    func preloadWithFallbackNamesEffective() {
+        let effective = FlowLocalTranscriber.resolveEffectiveModel(
+            folderLastComponent: "openai_whisper-base", requested: "large-v3_turbo")
+        let status = FlowLocalModelPresentation.statusAfterPreload(model: effective)
+        #expect(status.contains("openai_whisper-base"))
+        #expect(!status.contains("large-v3_turbo"))
+        #expect(!status.contains("listo"))
+    }
 }
