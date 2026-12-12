@@ -1,0 +1,126 @@
+import Foundation
+import Testing
+@testable import MT3KMacTools
+
+@Suite("Diagnóstico · saturación")
+struct DiagnosisSaturationTests {
+    private func processes(_ count: Int, cpu: Double = 2.6) -> [DiagnosisProcess.Usage] {
+        (1...count).map { id in
+            DiagnosisProcess.Usage(id: .init(pid: Int32(id), start: "Hoy"), name: "node", cpu: cpu, rss: id * 1024)
+        }
+    }
+
+    private func point(_ id: Int, seconds: Double = 2, load: Double? = nil, cpu: Double = 20,
+                       rows: [DiagnosisProcess.Usage]? = nil) -> DiagnosisInterval {
+        .init(id: id, elapsed: seconds, cpu: cpu, pressure: 1, swap: .init(ins: 0, outs: 0),
+              occupied: 0, thermal: 0, disk: 50, processes: rows ?? processes(1),
+              load: load, processCount: 1525)
+    }
+
+    private func inspect(_ points: [DiagnosisInterval]) -> DiagnosisRules {
+        DiagnosisRules(.init(target: .init(mode: .mac), intervals: points, marks: [6], cores: 12))
+    }
+
+    @Test func elapsedTimeAndSuspension() throws {
+        let id = DiagnosisProcess.ID(pid: 1, start: "A")
+        let base = DiagnosisProcess(id: id, parent: 0, seconds: 5, rss: 10, name: "Demo", recentCPU: 0)
+        for seconds in [1.0, 2, 5, 9, 12] {
+            let end = DiagnosisProcess(id: id, parent: 0, seconds: 5 + seconds / 2, rss: 10, name: "Demo", recentCPU: 0)
+            let rate = try #require(DiagnosisProcess.usage(from: [base], to: [end], elapsed: seconds).first)
+            #expect(rate.cpu == 50)
+            #expect(point(1, seconds: seconds).valid)
+        }
+        #expect(!point(1, seconds: 0.9).valid)
+        #expect(!point(1, seconds: 30).valid)
+        let run = inspect((1...10).map { point($0, seconds: $0 == 2 ? 30 : 2) })
+        #expect(run.window.valid.count == 9)
+        #expect(run.markSummary?.contains("sin lectura") == true)
+        #expect(run.markSummary?.contains("1 marca ·") == true)
+        #expect(run.window.medianDuration == 2)
+    }
+
+    @Test func adaptiveWindow() {
+        #expect(DiagnosisCadence.next(after: 0, now: 0.4, count: 0) == 2)
+        #expect(DiagnosisCadence.next(after: 2, now: 7, count: 1) == 7)
+        #expect(DiagnosisCadence.next(after: 7, now: 7.2, count: 2) == 9)
+        #expect(DiagnosisCadence.next(after: 73, now: 74, count: 9) == nil)
+        #expect(DiagnosisCadence.next(after: 30, now: 31, count: 15) == nil)
+        let points = (1...9).map { point($0, seconds: $0 == 9 ? 11 : 8, cpu: $0 <= 8 ? 60 : 0) }
+        let run = inspect(points)
+        #expect(run.window.duration == 75)
+        #expect(run.window.medianDuration == 8)
+        #expect(run.window.slowMeasurement?.contains("8.0 s") == true)
+        #expect(run.sustained == 8)
+        #expect(run.findings.first?.kind == .busy)
+        #expect(run.markSummary?.contains("60 %") == true)
+        #expect(!run.window.comparable(to: run.window))
+        #expect(inspect(Array(points.prefix(7))).findings.first?.kind == .insufficient)
+        #expect(inspect(Array(points.prefix(8))).findings.first?.kind == .busy)
+        #expect(inspect((1...9).map { point($0, cpu: $0 <= 7 ? 60 : 0) }).findings.isEmpty)
+    }
+
+    @Test func slowMedian() {
+        let fast = inspect((1...8).map { point($0, seconds: $0 <= 4 ? 3 : 5) })
+        #expect(fast.window.medianDuration == 4)
+        #expect(fast.window.slowMeasurement == nil)
+        let slow = inspect((1...8).map { point($0, seconds: $0 <= 4 ? 3 : 6) })
+        #expect(slow.window.medianDuration == 4.5)
+        #expect(slow.markdown().contains("4.5 s por toma"))
+    }
+
+    @Test func loadBoundaries() {
+        func report(_ load: Double, _ n: Int) -> DiagnosisRules {
+            inspect((1...15).map { point($0, load: $0 <= n ? load : 10) })
+        }
+        #expect(report(23.99, 15).findings.isEmpty)
+        #expect(report(24, 11).findings.isEmpty)
+        #expect(report(24, 12).findings.first?.level == .medium)
+        #expect(report(59.9, 15).findings.first?.level == .medium)
+        #expect(report(60, 12).findings.first?.level == .high)
+        #expect(inspect((1...15).map { point($0) }).window.loadRatio == nil)
+    }
+
+    @Test func distributedPrograms() throws {
+        let rows = processes(119) + [DiagnosisProcess.Usage(id: .init(pid: 200, start: "Hoy"),
+                                                          name: "Demo", cpu: 55, rss: 200)]
+        let run = inspect((1...15).map { point($0, load: 480, cpu: 70, rows: rows) })
+        let top = try #require(run.programs.first)
+        #expect(top.count == 119)
+        #expect(top.name == "node")
+        #expect(top.maxRSS == 119 * 1024)
+        #expect(abs(top.average - 309.4) < 0.01)
+        #expect(run.findings.map(\.kind) == [.load, .program, .busy])
+        #expect(run.headline.text.contains("40.0 veces"))
+        #expect(run.headline.text.contains("node ×119"))
+        #expect(run.findings.first?.observed.contains("1525 procesos") == true)
+        #expect(run.findings.last?.details?.contains("node ×119") == true)
+        #expect(!run.markdown().contains("node"))
+        #expect(run.ranks.first?.name == "Demo")
+    }
+
+    @Test func groupThreshold() {
+        func run(_ n: Int, _ cpu: Double, _ high: Int) -> DiagnosisRules {
+            inspect((1...10).map { point($0, cpu: 65, rows: processes(n, cpu: $0 <= high ? cpu : 0)) })
+        }
+        #expect(run(2, 50, 10).findings.map(\.kind) == [.busy])
+        #expect(run(2, 51, 7).findings.map(\.kind) == [.busy])
+        #expect(run(2, 51, 8).findings.first?.kind == .program)
+        #expect(run(1, 110, 10).findings.map(\.kind) == [.process])
+        #expect(run(119, 0.5, 10).headline.text.contains("node ×119"))
+    }
+
+    @Test func remoteValidation() {
+        #expect(ConnectionCheck.rejectsPeer("127.0.0.1"))
+        #expect(ConnectionCheck.rejectsPeer("[::1]"))
+        #expect(ConnectionCheck.rejectsPeer("fe80::1"))
+        #expect(!ConnectionCheck.rejectsPeer("1.1.1.1"))
+        #expect(!ConnectionCheck.rejectsPeer(nil))
+        #expect(ConnectionCheck.Failure.unresolved.message.contains("conexión"))
+        #expect(ConnectionCheck.Failure.privateDestination.message.contains("público"))
+        let result = ConnectionCheck(interface: nil, timings: [.init(failed: true)], rejectedPeer: true)
+        #expect(result.errors == 1)
+        var window = inspect((1...15).map { point($0) }).window
+        window.network = result
+        #expect(DiagnosisRules(window).headline.text.contains("detuvo"))
+    }
+}
