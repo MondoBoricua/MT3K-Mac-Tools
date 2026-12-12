@@ -217,16 +217,6 @@ struct MenuBarContent: View {
                     .font(.caption2).foregroundColor(.secondary)
             }
             Spacer()
-            Button {
-                selection = .diagnosis
-                NSApp.activate()
-                openWindow(id: "main")
-            } label: {
-                Label("¿Por qué va lenta?", systemImage: "waveform.path.ecg")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.borderless)
-
             Button(action: openMainWindow) {
                 Image(systemName: "arrow.up.circle")
                     .font(.caption)
@@ -361,6 +351,16 @@ struct MenuBarContent: View {
 
     private var actions: some View {
         VStack(alignment: .leading, spacing: 4) {
+            Button {
+                selection = .diagnosis
+                NSApp.activate()
+                openWindow(id: "main")
+            } label: {
+                Label("¿Por qué va lenta?", systemImage: "waveform.path.ecg")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+
             Button(action: openMainWindow) {
                 Label("Abrir MT3K Mac Tools", systemImage: "app.fill")
                     .frame(maxWidth: .infinity, alignment: .leading)
