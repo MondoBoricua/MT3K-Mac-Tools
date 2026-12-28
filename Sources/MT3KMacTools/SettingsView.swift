@@ -13,6 +13,8 @@ struct SettingsView: View {
     @AppStorage("menuMetricRAMEnabled") private var menuMetricRAMEnabled = false
     @AppStorage("menuMetricNetworkEnabled") private var menuMetricNetworkEnabled = false
 
+    @AppStorage("menuMetricAgentsEnabled") private var agentsEnabled = false
+
     var body: some View {
         Form {
             Section("Instalación") {
@@ -39,10 +41,13 @@ struct SettingsView: View {
                 Toggle("Medidor de GPU", isOn: $menuMetricGPUEnabled)
                 Toggle("Medidor de RAM", isOn: $menuMetricRAMEnabled)
                 Toggle("Medidor de red (subida y bajada)", isOn: $menuMetricNetworkEnabled)
+                Toggle("Límites de agentes", isOn: $agentsEnabled)
                 Text("Cada medidor aparece como ícono compacto arriba en la barra de menús.")
                     .font(.caption)
                     .foregroundColor(Theme.textSecondary)
             }
+
+            if agentsEnabled { AgentLimitsSettings() }
 
             Section("Terminal handoff") {
                 Picker("Terminal preferido", selection: $preferredTerminal) {

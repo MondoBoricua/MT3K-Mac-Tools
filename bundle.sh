@@ -31,6 +31,7 @@ cp scripts/*.sh "$APP_PATH/Contents/Resources/scripts/"
 chmod +x "$APP_PATH/Contents/Resources/scripts/"*.sh
 chmod +x "$APP_PATH/Contents/Resources/mt3k-battery-helper"
 cp Resources/AppIcon.icns "$APP_PATH/Contents/Resources/"
+cp THIRD_PARTY_NOTICES.md "$APP_PATH/Contents/Resources/"
 # Sprites & menu bar icon (PNG @1x/@2x/@3x para retina).
 for png in Resources/*.png; do
     [ -e "$png" ] && cp "$png" "$APP_PATH/Contents/Resources/"
