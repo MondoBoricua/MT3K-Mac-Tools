@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Optional agent usage limits in the menu bar, with reset times, multiple accounts and alerts at 80% and 90%.
+
 ## 1.3 — 2026-12-12
 
 ### New

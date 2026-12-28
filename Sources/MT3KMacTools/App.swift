@@ -32,6 +32,9 @@ struct MT3KMacToolsApp: App {
     @AppStorage("menuMetricGPUEnabled") private var menuMetricGPUEnabled: Bool = false
     @AppStorage("menuMetricRAMEnabled") private var menuMetricRAMEnabled: Bool = false
     @AppStorage("menuMetricNetworkEnabled") private var menuMetricNetworkEnabled: Bool = false
+    @AppStorage("menuMetricAgentsEnabled") private var agentsEnabled = false
+    @AppStorage("agentLimitsAccounts") private var agentAccounts = Data()
+    private let limits = AgentLimitsState.shared
     @AppStorage("batteryGuardEnabled") private var batteryGuardEnabled = false
     @AppStorage("batteryGuardLimit") private var batteryGuardLimit = 80.0
     @AppStorage("batteryGuardResumeBelow") private var batteryGuardResumeBelow = 75.0
@@ -128,6 +131,19 @@ struct MT3KMacToolsApp: App {
         compactMetricExtra(.cpu, isInserted: $menuMetricCPUEnabled)
         compactMetricExtra(.gpu, isInserted: $menuMetricGPUEnabled)
         compactMetricExtra(.ram, isInserted: $menuMetricRAMEnabled)
+
+        MenuBarExtra(isInserted: $agentsEnabled) {
+            AgentLimitsPanel(state: limits)
+        } label: {
+            AgentLimitsLabel(state: limits)
+        }
+        .menuBarExtraStyle(.window)
+        .onChange(of: agentsEnabled, initial: true) {
+            limits.configure(enabled: agentsEnabled, extras: agentAccounts)
+        }
+        .onChange(of: agentAccounts) {
+            limits.configure(enabled: agentsEnabled, extras: agentAccounts)
+        }
 
         MenuBarExtra(isInserted: $menuMetricNetworkEnabled) {
             NetworkMenuContent()
