@@ -55,19 +55,19 @@ struct AppsView: View {
             id: "developer",
             title: "Developer base",
             symbol: "hammer.fill",
-            itemIDs: ["git", "gh", "vscode", "cursor", "zed", "node", "iterm2", "ghostty", "orbstack"]
+            itemIDs: ["git", "gh", "vscode", "grok-build-app", "zed", "node", "iterm2", "ghostty", "orbstack"]
         ),
         .init(
             id: "ai-coding",
             title: "AI coding",
             symbol: "sparkles",
-            itemIDs: ["claude", "chatgpt", "claude-code", "codex-cli", "ollama", "lmstudio", "cursor", "devin-desktop"]
+            itemIDs: ["claude", "chatgpt", "claude-code", "codex-cli", "ollama", "lmstudio", "grok-build-app", "devin-desktop"]
         ),
         .init(
             id: "security",
             title: "Security toolkit",
             symbol: "lock.shield.fill",
-            itemIDs: ["wireshark", "burp-suite", "proxyman", "nmap", "ffuf", "sqlmap", "hashcat", "john", "hydra"]
+            itemIDs: ["wireshark", "burp-suite", "proxyman", "nmap", "ffuf", "sqlmap", "hashcat", "john"]
         ),
         .init(
             id: "creator",
@@ -79,7 +79,7 @@ struct AppsView: View {
 
     var body: some View {
         ScrollView {
-            // Lazy: las 172 filas sólo se construyen al entrar en pantalla.
+            // Lazy: las 170 filas sólo se construyen al entrar en pantalla.
             LazyVStack(alignment: .leading, spacing: 16) {
                 dashboard
                 preflight
